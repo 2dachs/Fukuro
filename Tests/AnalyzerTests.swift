@@ -28,6 +28,8 @@ private func rule(_ id: String, analyzer: String, tool: String = "Tool", tier: S
 private struct StubGit: GitInspecting {
     var clean = true
     var onBranch = true
+    var unpushed = UnpushedState.commits(0)
+    func unpushedState(at url: URL) -> UnpushedState { unpushed }
     func isClean(at url: URL) -> Bool { clean }
     func isOnBranch(at url: URL) -> Bool { onBranch }
     func mainRepository(ofWorktree url: URL) -> URL? { GitInspector().mainRepository(ofWorktree: url) }
@@ -248,6 +250,22 @@ final class WorktreeAnalyzerTests: XCTestCase {
         XCTAssertFalse(candidate.methods.contains(.trash), "never fall back to deleting a worktree directory")
     }
 
+    func testUnpushedStateIsShownButNeverExcludes() throws {
+        let home = try tempHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        _ = try makeWorktree(in: home)
+
+        for (state, expected) in [
+            (UnpushedState.commits(3), "未プッシュ 3 件"),
+            (.noUpstream, "upstream なし"),
+            (.commits(0), "未プッシュなし"),
+        ] {
+            let result = analyze(home, git: StubGit(unpushed: state), daysLater: 60)
+            XCTAssertEqual(result.count, 1, "\(state) must not remove the candidate")
+            XCTAssertTrue(result[0].detail.contains(expected), result[0].detail)
+        }
+    }
+
     func testRecentDirtyOrDetachedWorktreesAreNotCandidates() throws {
         let home = try tempHome()
         defer { try? FileManager.default.removeItem(at: home) }
@@ -272,7 +290,8 @@ final class WorktreeAnalyzerTests: XCTestCase {
         func git(_ args: [String]) throws {
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-            p.arguments = ["-C", home.path, "-c", "user.name=t", "-c", "user.email=t@t"] + args
+            p.arguments = ["-C", home.path, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"] + args
+            p.standardInput = FileHandle.nullDevice
             p.standardOutput = FileHandle.nullDevice
             p.standardError = FileHandle.nullDevice
             try p.run(); p.waitUntilExit()
@@ -286,6 +305,20 @@ final class WorktreeAnalyzerTests: XCTestCase {
         let inspector = GitInspector()
         XCTAssertTrue(inspector.isClean(at: home))
         XCTAssertTrue(inspector.isOnBranch(at: home))
+        XCTAssertEqual(inspector.unpushedState(at: home), .noUpstream)
+
+        let remote = try tempHome().appendingPathComponent("remote.git")
+        defer { try? FileManager.default.removeItem(at: remote.deletingLastPathComponent()) }
+        try git(["init", "-q", "--bare", remote.path])
+        try git(["remote", "add", "origin", remote.path])
+        try git(["push", "-q", "-u", "origin", "main"])
+        XCTAssertEqual(inspector.unpushedState(at: home), .commits(0))
+
+        try putText("c", home.appendingPathComponent("c.txt"))
+        try git(["add", "c.txt"])
+        try git(["commit", "-q", "-m", "second"])
+        XCTAssertEqual(inspector.unpushedState(at: home), .commits(1))
+
         try putText("b", home.appendingPathComponent("untracked.txt"))
         XCTAssertFalse(inspector.isClean(at: home), "untracked files count as work")
         try git(["checkout", "-q", "--detach"])

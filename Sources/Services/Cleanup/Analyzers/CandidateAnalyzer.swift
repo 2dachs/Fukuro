@@ -35,7 +35,24 @@ enum AnalyzerRegistry {
     }
 }
 
+enum UnpushedState: Equatable, Sendable {
+    case commits(Int)
+    /// The branch has no upstream, so nothing says whether its commits exist elsewhere.
+    case noUpstream
+    case unknown
+
+    var note: String {
+        switch self {
+        case .commits(0): return "未プッシュなし"
+        case .commits(let count): return "未プッシュ \(count) 件"
+        case .noUpstream: return "upstream なし（リモート未登録のブランチ）"
+        case .unknown: return "未プッシュ件数は不明"
+        }
+    }
+}
+
 protocol GitInspecting: Sendable {
+    func unpushedState(at url: URL) -> UnpushedState
     func isClean(at url: URL) -> Bool
     func isOnBranch(at url: URL) -> Bool
     func mainRepository(ofWorktree url: URL) -> URL?
@@ -45,6 +62,14 @@ struct GitInspector: GitInspecting {
     func isClean(at url: URL) -> Bool {
         guard let result = run(["-C", url.path, "status", "--porcelain"]) else { return false }
         return result.status == 0 && result.output.isEmpty
+    }
+
+    func unpushedState(at url: URL) -> UnpushedState {
+        guard let upstream = run(["-C", url.path, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]),
+              upstream.status == 0 else { return .noUpstream }
+        guard let count = run(["-C", url.path, "rev-list", "--count", "@{upstream}..HEAD"]),
+              count.status == 0, let value = Int(count.output) else { return .unknown }
+        return .commits(value)
     }
 
     func isOnBranch(at url: URL) -> Bool {

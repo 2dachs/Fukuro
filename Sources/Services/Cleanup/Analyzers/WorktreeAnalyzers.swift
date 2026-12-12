@@ -75,7 +75,7 @@ struct StaleWorktreeAnalyzer: CandidateAnalyzer {
                 rule: rule,
                 key: worktree.path,
                 title: "\(main.lastPathComponent) / \(worktree.lastPathComponent)",
-                detail: "\(age) 日間更新なし・未コミットの変更なし（ブランチは残ります）",
+                detail: "\(age) 日間更新なし・未コミットの変更なし・\(context.git.unpushedState(at: worktree).note)（ブランチは残ります）",
                 tier: .redownloadable,
                 urls: [worktree],
                 bytes: bytes,
