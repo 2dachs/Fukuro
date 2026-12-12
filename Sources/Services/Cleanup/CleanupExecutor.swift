@@ -8,14 +8,32 @@ struct CleanupExecutor: CleanupExecuting {
     let trash: any TrashRecycling
     let runner: any ToolCommandRunning
     let ledger: TrashLedger
-    let guardian: AICacheSafetyGuard
+    let guardianProvider: @Sendable () -> AICacheSafetyGuard
+
+    init(
+        trash: any TrashRecycling,
+        runner: any ToolCommandRunning,
+        ledger: TrashLedger,
+        guardianProvider: @escaping @Sendable () -> AICacheSafetyGuard
+    ) {
+        self.trash = trash
+        self.runner = runner
+        self.ledger = ledger
+        self.guardianProvider = guardianProvider
+    }
+
+    init(trash: any TrashRecycling, runner: any ToolCommandRunning, ledger: TrashLedger, guardian: AICacheSafetyGuard) {
+        self.init(trash: trash, runner: runner, ledger: ledger, guardianProvider: { guardian })
+    }
 
     func execute(_ items: [CleanupPlanItem]) async -> CleanupReport {
         var results: [CleanupItemResult] = []
+        // Rebuilt per run so freshly approved project folders are honored.
+        let guardian = guardianProvider()
 
         for item in items {
             let candidate = item.candidate
-            let outcome = await run(item)
+            let outcome = await run(item, guardian: guardian)
             results.append(CleanupItemResult(
                 candidateID: candidate.id,
                 title: "\(candidate.toolName) \(candidate.title)",
@@ -26,7 +44,7 @@ struct CleanupExecutor: CleanupExecuting {
         return CleanupReport(results: results)
     }
 
-    private func run(_ item: CleanupPlanItem) async -> CleanupItemResult.Outcome {
+    private func run(_ item: CleanupPlanItem, guardian: AICacheSafetyGuard) async -> CleanupItemResult.Outcome {
         let candidate = item.candidate
 
         guard let method = item.method else {

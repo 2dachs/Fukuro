@@ -5,6 +5,8 @@ enum RuleGranularity: String, Codable, Sendable {
     case directory
     /// Each direct child of a rule path is its own candidate.
     case children
+    /// A dedicated analyzer (see `AnalyzerRegistry`) decides what the candidates are.
+    case analyzer
 }
 
 struct RuleMethodDefinition: Codable, Hashable, Sendable {
@@ -31,6 +33,7 @@ struct CleanupRule: Codable, Identifiable, Hashable, Sendable {
     let process: RuleProcessDefinition?
     let disabled: Bool?
     let verified: String?
+    var analyzer: String?
 
     var matcher: ToolProcessMatcher? {
         guard let process else { return nil }

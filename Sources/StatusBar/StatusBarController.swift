@@ -48,8 +48,8 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
             self?.presentDeleteConfirmation(for: item)
         }
 
-        viewModel.onCleanupRequested = { [weak self] items in
-            self?.presentCleanupSheet(items: items)
+        viewModel.onCleanupRequested = { [weak self] items, preselectAll in
+            self?.presentCleanupSheet(items: items, preselectAll: preselectAll)
         }
 
         viewModel.onPurgeLedgerRequested = { [weak self] bytes in
@@ -189,7 +189,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         window.beginSheet(sheet)
     }
 
-    private func presentCleanupSheet(items: [CleanupPlanItem]) {
+    private func presentCleanupSheet(items: [CleanupPlanItem], preselectAll: Bool) {
         guard let window = popover.contentViewController?.view.window, popover.isShown else {
             viewModel.cancelCleanup()
             return
@@ -203,6 +203,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         let sheetController = NSHostingController(
             rootView: CleanupConfirmSheetView(
                 items: items,
+                preselectAll: preselectAll,
                 onConfirm: { [weak self] selected in
                     self?.dismissAppUninstallSheet(confirming: true)
                     Task { await self?.viewModel.confirmCleanup(selected) }

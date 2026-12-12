@@ -29,9 +29,8 @@ private func makeRule(
 
 final class RulePackTests: XCTestCase {
     func testBuiltinPackDecodesAndEveryRulePassesTheGuard() throws {
-        let file = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Resources/RulePacks/builtin.json")
+        // Read from the test bundle: touching ~/Desktop from the test host triggers a permission prompt.
+        let file = try XCTUnwrap(Bundle(for: RulePackTests.self).url(forResource: "builtin", withExtension: "json"))
         let pack = try RulePackLoader.decode(Data(contentsOf: file))
         let home = URL(fileURLWithPath: "/Users/tester")
         let result = RulePackLoader.validated(pack.rules, guardian: AICacheSafetyGuard(home: home))
@@ -392,7 +391,7 @@ final class PopoverViewModelCleanupTests: XCTestCase {
             ledger: TrashLedger(fileURL: root.appendingPathComponent("l.json"), trashDirectory: root.appendingPathComponent(".Trash")),
             runner: StubRunner(),
             executor: StubExecutor(),
-            aiScanProvider: {
+            aiScanProvider: { _ in
                 AsyncStream { continuation in
                     candidates.forEach { continuation.yield($0) }
                     continuation.finish()
@@ -448,7 +447,7 @@ final class PopoverViewModelCleanupTests: XCTestCase {
         XCTAssertEqual(vm.safeReclaimableBytes, 50)
 
         var planned: [CleanupPlanItem] = []
-        vm.onCleanupRequested = { planned = $0 }
+        vm.onCleanupRequested = { items, _ in planned = items }
         vm.requestCleanup(vm.candidates)
         XCTAssertEqual(planned.count, 1)
         XCTAssertTrue(vm.isAIInteractionLocked, "locked while the confirmation sheet is open")

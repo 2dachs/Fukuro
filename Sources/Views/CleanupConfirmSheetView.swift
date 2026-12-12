@@ -9,6 +9,7 @@ struct CleanupConfirmSheetView: View {
 
     init(
         items: [CleanupPlanItem],
+        preselectAll: Bool = false,
         onConfirm: @escaping ([CleanupPlanItem]) -> Void,
         onCancel: @escaping () -> Void
     ) {
@@ -19,10 +20,17 @@ struct CleanupConfirmSheetView: View {
         self.items = sorted
         self.onConfirm = onConfirm
         self.onCancel = onCancel
-        // Single-item requests come from an explicit click on 「整理」, so honor them.
-        let initial = items.count == 1
-            ? Set(items.filter { $0.method != nil }.map(\.id))
-            : Set(items.filter(\.isSelectedByDefault).map(\.id))
+        // A single item comes from an explicit click on 「整理」; a suggestion card is an explicit
+        // choice of its whole group. Otherwise only 安全 items start checked.
+        let runnable = items.filter { $0.method != nil }
+        let initial: Set<String>
+        if items.count == 1 {
+            initial = Set(runnable.map(\.id))
+        } else if preselectAll {
+            initial = Set(runnable.filter { !$0.isHostRunning }.map(\.id))
+        } else {
+            initial = Set(items.filter(\.isSelectedByDefault).map(\.id))
+        }
         _selectedIDs = State(initialValue: initial)
     }
 

@@ -31,7 +31,7 @@ final class PopoverViewModel: ObservableObject {
     let preferences: SukimaPreferences
 
     var onDeleteRequested: ((FileItem) -> Void)?
-    var onCleanupRequested: (([CleanupPlanItem]) -> Void)?
+    var onCleanupRequested: (([CleanupPlanItem], _ preselectAll: Bool) -> Void)?
     var onPurgeLedgerRequested: ((Int64) -> Void)?
     var onOpenSettingsRequested: (() -> Void)?
     var onOpenLoginItemsSettings: (() -> Void)?
@@ -56,9 +56,10 @@ final class PopoverViewModel: ObservableObject {
     private let trashService: any TrashRecycling
     private let launchAtLogin = LaunchAtLogin()
     private let ledger: TrashLedger
+    private let runner: any ToolCommandRunning
     private let planner: CleanupPlanner
-    private let executor: any CleanupExecuting
-    private let aiScanProvider: @Sendable () -> AsyncStream<CleanupCandidate>
+    private let injectedExecutor: (any CleanupExecuting)?
+    private let aiScanProvider: @Sendable (ScanOptions) -> AsyncStream<CleanupCandidate>
     private let runningSnapshotProvider: @MainActor () -> RunningSnapshot
     private var aiScanTask: Task<Void, Never>?
 
@@ -68,30 +69,51 @@ final class PopoverViewModel: ObservableObject {
         ledger: TrashLedger = .makeDefault(),
         runner: any ToolCommandRunning = ToolCommandRunner(),
         executor: (any CleanupExecuting)? = nil,
-        aiScanProvider: (@Sendable () -> AsyncStream<CleanupCandidate>)? = nil,
+        aiScanProvider: (@Sendable (ScanOptions) -> AsyncStream<CleanupCandidate>)? = nil,
         runningSnapshotProvider: @escaping @MainActor () -> RunningSnapshot = { RunningToolDetector.snapshot() }
     ) {
         self.trashService = trashService
         self.preferences = preferences ?? SukimaPreferences()
         self.ledger = ledger
+        self.runner = runner
         self.planner = CleanupPlanner(runner: runner)
         self.runningSnapshotProvider = runningSnapshotProvider
 
         let home = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL
-        self.executor = executor ?? CleanupExecutor(
-            trash: trashService,
-            runner: runner,
-            ledger: ledger,
-            guardian: Self.makeGuardian(home: home, rules: RulePackLoader.loadDefault(home: home))
-        )
-        self.aiScanProvider = aiScanProvider ?? {
-            let rules = RulePackLoader.loadDefault(home: home)
-            return AICacheScanner(home: home, rules: rules).scan()
+        self.injectedExecutor = executor
+        self.aiScanProvider = aiScanProvider ?? { options in
+            let rules = RulePackLoader.loadDefault(home: home).filter { !options.disabledRuleIDs.contains($0.id) }
+            return AICacheScanner(
+                home: home, rules: rules, projectRoots: options.projectRoots, staleDays: options.staleDays
+            ).scan()
         }
     }
 
-    nonisolated static func makeGuardian(home: URL, rules: [CleanupRule]) -> AICacheSafetyGuard {
-        AICacheSafetyGuard(home: home, allowedRoots: rules.flatMap { RulePackLoader.expandedURLs(for: $0, home: home) })
+    struct ScanOptions: Sendable {
+        var disabledRuleIDs: Set<String>
+        var projectRoots: [URL]
+        var staleDays: Int
+    }
+
+    private func makeExecutor() -> any CleanupExecuting {
+        if let injectedExecutor { return injectedExecutor }
+        let home = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL
+        let projectRoots = preferences.projectRootURLs
+        return CleanupExecutor(
+            trash: trashService,
+            runner: runner,
+            ledger: ledger,
+            guardianProvider: {
+                Self.makeGuardian(home: home, rules: RulePackLoader.loadDefault(home: home), extraRoots: projectRoots)
+            }
+        )
+    }
+
+    nonisolated static func makeGuardian(home: URL, rules: [CleanupRule], extraRoots: [URL] = []) -> AICacheSafetyGuard {
+        AICacheSafetyGuard(
+            home: home,
+            allowedRoots: rules.flatMap { RulePackLoader.expandedURLs(for: $0, home: home) } + extraRoots
+        )
     }
 
     // MARK: - AI cache state
@@ -235,7 +257,11 @@ final class PopoverViewModel: ObservableObject {
         candidates = []
         runningSnapshot = runningSnapshotProvider()
 
-        let stream = aiScanProvider()
+        let stream = aiScanProvider(ScanOptions(
+            disabledRuleIDs: preferences.disabledRuleIDs,
+            projectRoots: preferences.projectRootURLs,
+            staleDays: preferences.staleDays
+        ))
         aiScanTask = Task {
             var found: [CleanupCandidate] = []
             for await candidate in stream {
@@ -256,13 +282,22 @@ final class PopoverViewModel: ObservableObject {
 
     // MARK: - Cleanup
 
-    func requestCleanup(_ selection: [CleanupCandidate]) {
+    var suggestions: [Suggestion] {
+        SuggestionEngine.make(candidates, staleDays: preferences.staleDays, running: runningSnapshot)
+    }
+
+    var suggestionsTotalBytes: Int64 {
+        suggestions.reduce(0) { $0 + $1.totalBytes }
+    }
+
+    /// `preselectAll`: the user explicitly chose this group (a suggestion card), so pre-check everything runnable.
+    func requestCleanup(_ selection: [CleanupCandidate], preselectAll: Bool = false) {
         guard !isAIInteractionLocked, !selection.isEmpty else { return }
         clearDeleteFeedback()
         runningSnapshot = runningSnapshotProvider()
         let items = planner.plan(selection, running: runningSnapshot)
         isAwaitingCleanupConfirmation = true
-        onCleanupRequested?(items)
+        onCleanupRequested?(items, preselectAll)
     }
 
     func cancelCleanup() {
@@ -275,7 +310,7 @@ final class PopoverViewModel: ObservableObject {
 
         isCleaning = true
         NSApp.activate(ignoringOtherApps: true)
-        let report = await executor.execute(items)
+        let report = await makeExecutor().execute(items)
 
         let gone = report.results.flatMap(\.urls).filter { !FileManager.default.fileExists(atPath: $0.path) }
         ScanListUpdater.removeURLs(gone, fromFolders: &allTopFolders, files: &allTopFiles)

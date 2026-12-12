@@ -27,7 +27,8 @@ struct CleanupPlanner: Sendable {
             }
 
             var fallback: CleanupMethod?
-            if case .command = chosen, candidate.tier == .safe, candidate.methods.contains(.trash) {
+            if case .command = chosen, candidate.tier == .safe || candidate.prefersCommand,
+               candidate.methods.contains(.trash) {
                 fallback = .trash
             }
 
@@ -48,7 +49,7 @@ struct CleanupPlanner: Sendable {
     }
 
     private func orderedMethods(for candidate: CleanupCandidate) -> [CleanupMethod] {
-        if candidate.tier == .safe { return candidate.methods }
+        if candidate.tier == .safe || candidate.prefersCommand { return candidate.methods }
         return candidate.methods.filter(\.isTrash) + candidate.methods.filter { !$0.isTrash }
     }
 }

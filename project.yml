@@ -30,6 +30,7 @@ targets:
     platform: macOS
     sources:
       - path: Tests
+      - path: Resources/RulePacks
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: com.local.sukima.tests
       PRODUCT_NAME: SukimaTests
