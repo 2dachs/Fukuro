@@ -1,0 +1,144 @@
+import Foundation
+
+enum RuleGranularity: String, Codable, Sendable {
+    /// Each rule path is one candidate.
+    case directory
+    /// Each direct child of a rule path is its own candidate.
+    case children
+}
+
+struct RuleMethodDefinition: Codable, Hashable, Sendable {
+    let command: [String]?
+    let binaryCandidates: [String]?
+    let trash: Bool?
+}
+
+struct RuleProcessDefinition: Codable, Hashable, Sendable {
+    let names: [String]?
+    let bundleIDs: [String]?
+}
+
+struct CleanupRule: Codable, Identifiable, Hashable, Sendable {
+    let id: String
+    let tool: String
+    let title: String?
+    let detail: String?
+    let category: RuleCategory
+    let paths: [String]
+    let tier: SafetyTier
+    let granularity: RuleGranularity
+    let methods: [RuleMethodDefinition]
+    let process: RuleProcessDefinition?
+    let disabled: Bool?
+    let verified: String?
+
+    var matcher: ToolProcessMatcher? {
+        guard let process else { return nil }
+        let matcher = ToolProcessMatcher(names: process.names ?? [], bundleIDs: process.bundleIDs ?? [])
+        return matcher.isEmpty ? nil : matcher
+    }
+
+    func cleanupMethods() -> [CleanupMethod] {
+        methods.compactMap { definition in
+            if let command = definition.command, !command.isEmpty {
+                // A command cleans the whole tool cache, so it only makes sense for whole directories.
+                guard granularity == .directory else { return nil }
+                return .command(CommandSpec(command: command, binaryCandidates: definition.binaryCandidates ?? []))
+            }
+            if definition.trash == true {
+                return .trash
+            }
+            return nil
+        }
+    }
+}
+
+struct RulePack: Codable, Sendable {
+    let schemaVersion: Int
+    let rules: [CleanupRule]
+}
+
+enum RulePackError: Error, Equatable {
+    case unsupportedSchema(Int)
+}
+
+enum RulePackLoader {
+    static let supportedSchemaVersion = 1
+
+    static func decode(_ data: Data) throws -> RulePack {
+        let pack = try JSONDecoder().decode(RulePack.self, from: data)
+        guard pack.schemaVersion == supportedSchemaVersion else {
+            throw RulePackError.unsupportedSchema(pack.schemaVersion)
+        }
+        return pack
+    }
+
+    /// Merge by `id`: user rules replace built-in ones; `disabled` removes a rule.
+    static func merge(builtin: [CleanupRule], user: [CleanupRule]) -> [CleanupRule] {
+        var byID: [String: CleanupRule] = [:]
+        var order: [String] = []
+        for rule in builtin + user {
+            if byID[rule.id] == nil { order.append(rule.id) }
+            byID[rule.id] = rule
+        }
+        return order.compactMap { byID[$0] }.filter { $0.disabled != true }
+    }
+
+    /// Drops rules whose declared paths would violate the safety guard.
+    static func validated(_ rules: [CleanupRule], guardian: AICacheSafetyGuard) -> (valid: [CleanupRule], rejectedIDs: [String]) {
+        var valid: [CleanupRule] = []
+        var rejected: [String] = []
+        for rule in rules {
+            let urls = expandedURLs(for: rule, home: guardian.home)
+            if !urls.isEmpty, urls.allSatisfy(guardian.isValidTarget) {
+                valid.append(rule)
+            } else {
+                rejected.append(rule.id)
+            }
+        }
+        return (valid, rejected)
+    }
+
+    static func loadDefault(home: URL, bundle: Bundle = .main) -> [CleanupRule] {
+        var builtin: [CleanupRule] = []
+        if let url = bundle.url(forResource: "builtin", withExtension: "json"),
+           let data = try? Data(contentsOf: url),
+           let pack = try? decode(data) {
+            builtin = pack.rules
+        }
+
+        var user: [CleanupRule] = []
+        let userURL = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/Sukima/rules.json")
+        if let data = try? Data(contentsOf: userURL), let pack = try? decode(data) {
+            user = pack.rules
+        }
+
+        let merged = merge(builtin: builtin, user: user)
+        return validated(merged, guardian: AICacheSafetyGuard(home: home)).valid
+    }
+
+    static func expandedURLs(for rule: CleanupRule, home: URL) -> [URL] {
+        rule.paths.flatMap { expandBraces($0) }.map { expandTilde($0, home: home) }
+    }
+
+    static func expandTilde(_ path: String, home: URL) -> URL {
+        if path == "~" { return home }
+        if path.hasPrefix("~/") {
+            return home.appendingPathComponent(String(path.dropFirst(2))).standardizedFileURL
+        }
+        return URL(fileURLWithPath: path).standardizedFileURL
+    }
+
+    /// Expands the first `{a,b,c}` group recursively.
+    static func expandBraces(_ path: String) -> [String] {
+        guard let open = path.firstIndex(of: "{"),
+              let close = path[open...].firstIndex(of: "}") else {
+            return [path]
+        }
+        let prefix = String(path[..<open])
+        let suffix = String(path[path.index(after: close)...])
+        let options = path[path.index(after: open)..<close].split(separator: ",", omittingEmptySubsequences: false)
+        return options.flatMap { expandBraces(prefix + $0 + suffix) }
+    }
+}

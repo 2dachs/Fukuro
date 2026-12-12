@@ -1,0 +1,785 @@
+{
+  "schemaVersion": 1,
+  "rules": [
+    {
+      "id": "claude-code.cache",
+      "tool": "Claude Code",
+      "category": "aiApp",
+      "paths": [
+        "~/.claude/{debug,shell-snapshots}",
+        "~/Library/Caches/claude-cli-nodejs"
+      ],
+      "tier": "safe",
+      "granularity": "directory",
+      "methods": [
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "デバッグログとシェルのスナップショット",
+      "process": {
+        "names": [
+          "claude"
+        ]
+      }
+    },
+    {
+      "id": "claude-code.history",
+      "tool": "Claude Code",
+      "category": "aiApp",
+      "paths": [
+        "~/.claude/file-history"
+      ],
+      "tier": "caution",
+      "granularity": "directory",
+      "methods": [
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "ファイル編集の履歴",
+      "process": {
+        "names": [
+          "claude"
+        ]
+      }
+    },
+    {
+      "id": "claude-code.projects",
+      "tool": "Claude Code",
+      "category": "aiApp",
+      "paths": [
+        "~/.claude/projects"
+      ],
+      "tier": "caution",
+      "granularity": "children",
+      "methods": [
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "プロジェクトごとの会話履歴",
+      "process": {
+        "names": [
+          "claude"
+        ]
+      }
+    },
+    {
+      "id": "claude-desktop.cache",
+      "tool": "Claude Desktop",
+      "category": "aiApp",
+      "paths": [
+        "~/Library/Application Support/Claude/{Cache,CachedData,CachedExtensionVSIXs,Code Cache,GPUCache,DawnGraphiteCache,DawnWebGPUCache,logs}",
+        "~/Library/Caches/com.anthropic.claudefordesktop",
+        "~/Library/Caches/com.anthropic.claudefordesktop.ShipIt",
+        "~/Library/Logs/Claude"
+      ],
+      "tier": "safe",
+      "granularity": "directory",
+      "methods": [
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "アプリのキャッシュとログ",
+      "process": {
+        "bundleIDs": [
+          "com.anthropic.claudefordesktop"
+        ]
+      }
+    },
+    {
+      "id": "claude-desktop.vm",
+      "tool": "Claude Desktop",
+      "category": "aiApp",
+      "paths": [
+        "~/Library/Application Support/Claude/vm_bundles"
+      ],
+      "tier": "redownloadable",
+      "granularity": "directory",
+      "methods": [
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "仮想マシンのイメージ",
+      "process": {
+        "bundleIDs": [
+          "com.anthropic.claudefordesktop"
+        ]
+      }
+    },
+    {
+      "id": "codex.cache",
+      "tool": "Codex",
+      "category": "aiApp",
+      "paths": [
+        "~/.codex/{cache,tmp}",
+        "~/Library/Caches/Codex"
+      ],
+      "tier": "safe",
+      "granularity": "directory",
+      "methods": [
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "キャッシュと一時ファイル",
+      "process": {
+        "names": [
+          "codex"
+        ]
+      }
+    },
+    {
+      "id": "codex.archived",
+      "tool": "Codex",
+      "category": "aiApp",
+      "paths": [
+        "~/.codex/archived_sessions"
+      ],
+      "tier": "caution",
+      "granularity": "directory",
+      "methods": [
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "アーカイブ済みの会話",
+      "process": {
+        "names": [
+          "codex"
+        ]
+      }
+    },
+    {
+      "id": "codex.images",
+      "tool": "Codex",
+      "category": "aiApp",
+      "paths": [
+        "~/.codex/generated_images"
+      ],
+      "tier": "caution",
+      "granularity": "directory",
+      "methods": [
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "生成された画像",
+      "process": {
+        "names": [
+          "codex"
+        ]
+      }
+    },
+    {
+      "id": "codex.sessions",
+      "tool": "Codex",
+      "category": "aiApp",
+      "paths": [
+        "~/.codex/sessions"
+      ],
+      "tier": "caution",
+      "granularity": "directory",
+      "methods": [
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "会話の記録",
+      "process": {
+        "names": [
+          "codex"
+        ]
+      }
+    },
+    {
+      "id": "t3code.cache",
+      "tool": "T3 Code",
+      "category": "aiApp",
+      "paths": [
+        "~/.t3/caches",
+        "~/.t3/userdata/logs",
+        "~/Library/Caches/t3code-updater"
+      ],
+      "tier": "safe",
+      "granularity": "directory",
+      "methods": [
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "キャッシュ・ログ・アップデータ"
+    },
+    {
+      "id": "t3code.worktrees",
+      "tool": "T3 Code",
+      "category": "aiApp",
+      "paths": [
+        "~/.t3/worktrees"
+      ],
+      "tier": "caution",
+      "granularity": "children",
+      "methods": [
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "エージェントが作った作業ツリー（未コミットの変更が含まれる場合があります）"
+    },
+    {
+      "id": "cursor.cache",
+      "tool": "Cursor",
+      "category": "aiApp",
+      "paths": [
+        "~/Library/Application Support/Cursor/{Cache,CachedData,CachedExtensionVSIXs,Code Cache,GPUCache,DawnGraphiteCache,DawnWebGPUCache,logs}",
+        "~/Library/Caches/com.todesktop.230313mzl4w4u92",
+        "~/Library/Caches/com.todesktop.230313mzl4w4u92.ShipIt"
+      ],
+      "tier": "safe",
+      "granularity": "directory",
+      "methods": [
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "アプリのキャッシュとログ",
+      "process": {
+        "bundleIDs": [
+          "com.todesktop.230313mzl4w4u92"
+        ]
+      }
+    },
+    {
+      "id": "vscode.cache",
+      "tool": "VS Code",
+      "category": "aiApp",
+      "paths": [
+        "~/Library/Application Support/Code/{Cache,CachedData,CachedExtensionVSIXs,Code Cache,GPUCache,DawnGraphiteCache,DawnWebGPUCache,logs}"
+      ],
+      "tier": "safe",
+      "granularity": "directory",
+      "methods": [
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "アプリのキャッシュとログ",
+      "process": {
+        "bundleIDs": [
+          "com.microsoft.VSCode"
+        ]
+      }
+    },
+    {
+      "id": "windsurf.cache",
+      "tool": "Windsurf",
+      "category": "aiApp",
+      "paths": [
+        "~/Library/Application Support/Windsurf/{Cache,CachedData,CachedExtensionVSIXs,Code Cache,GPUCache,DawnGraphiteCache,DawnWebGPUCache,logs}"
+      ],
+      "tier": "safe",
+      "granularity": "directory",
+      "methods": [
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "アプリのキャッシュとログ",
+      "process": {
+        "bundleIDs": [
+          "com.exafunction.windsurf"
+        ]
+      }
+    },
+    {
+      "id": "antigravity.cache",
+      "tool": "Antigravity",
+      "category": "aiApp",
+      "paths": [
+        "~/Library/Application Support/Antigravity/{Cache,CachedData,CachedExtensionVSIXs,Code Cache,GPUCache,DawnGraphiteCache,DawnWebGPUCache,logs}"
+      ],
+      "tier": "safe",
+      "granularity": "directory",
+      "methods": [
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "アプリのキャッシュとログ"
+    },
+    {
+      "id": "gemini.tmp",
+      "tool": "Gemini CLI",
+      "category": "aiApp",
+      "paths": [
+        "~/.gemini/tmp"
+      ],
+      "tier": "safe",
+      "granularity": "directory",
+      "methods": [
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "一時ファイル",
+      "process": {
+        "names": [
+          "gemini"
+        ]
+      }
+    },
+    {
+      "id": "gemini.brain",
+      "tool": "Gemini CLI",
+      "category": "aiApp",
+      "paths": [
+        "~/.gemini/antigravity/brain"
+      ],
+      "tier": "caution",
+      "granularity": "directory",
+      "methods": [
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "エージェントの作業記録",
+      "process": {
+        "names": [
+          "gemini"
+        ]
+      }
+    },
+    {
+      "id": "chatgpt.cache",
+      "tool": "ChatGPT",
+      "category": "aiApp",
+      "paths": [
+        "~/Library/Caches/com.openai.chat",
+        "~/Library/Logs/com.openai.chat"
+      ],
+      "tier": "safe",
+      "granularity": "directory",
+      "methods": [
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "アプリのキャッシュとログ",
+      "process": {
+        "bundleIDs": [
+          "com.openai.chat"
+        ]
+      }
+    },
+    {
+      "id": "ollama.models",
+      "tool": "Ollama",
+      "category": "localModel",
+      "paths": [
+        "~/.ollama/models"
+      ],
+      "tier": "redownloadable",
+      "granularity": "directory",
+      "methods": [
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "ダウンロード済みのモデル全体（モデル単位の整理は今後対応）",
+      "process": {
+        "names": [
+          "ollama"
+        ],
+        "bundleIDs": [
+          "com.electron.ollama"
+        ]
+      }
+    },
+    {
+      "id": "huggingface.hub",
+      "tool": "Hugging Face",
+      "category": "localModel",
+      "paths": [
+        "~/.cache/huggingface/hub"
+      ],
+      "tier": "redownloadable",
+      "granularity": "children",
+      "methods": [
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "ダウンロード済みのモデル・データセット"
+    },
+    {
+      "id": "lmstudio.models",
+      "tool": "LM Studio",
+      "category": "localModel",
+      "paths": [
+        "~/.lmstudio/models"
+      ],
+      "tier": "redownloadable",
+      "granularity": "children",
+      "methods": [
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "ダウンロード済みのモデル",
+      "process": {
+        "bundleIDs": [
+          "ai.elementlabs.lmstudio"
+        ]
+      }
+    },
+    {
+      "id": "npm.cache",
+      "tool": "npm",
+      "category": "devRuntime",
+      "paths": [
+        "~/.npm/_cacache"
+      ],
+      "tier": "safe",
+      "granularity": "directory",
+      "methods": [
+        {
+          "command": [
+            "npm",
+            "cache",
+            "clean",
+            "--force"
+          ]
+        },
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "パッケージのダウンロードキャッシュ"
+    },
+    {
+      "id": "npm.npx",
+      "tool": "npx",
+      "category": "devRuntime",
+      "paths": [
+        "~/.npm/_npx"
+      ],
+      "tier": "safe",
+      "granularity": "directory",
+      "methods": [
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "npx で一時的に取得したパッケージ"
+    },
+    {
+      "id": "uv.cache",
+      "tool": "uv",
+      "category": "devRuntime",
+      "paths": [
+        "~/.cache/uv"
+      ],
+      "tier": "safe",
+      "granularity": "directory",
+      "methods": [
+        {
+          "command": [
+            "uv",
+            "cache",
+            "clean"
+          ],
+          "binaryCandidates": [
+            "~/.local/bin/uv"
+          ]
+        },
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "Python パッケージのキャッシュ"
+    },
+    {
+      "id": "pip.cache",
+      "tool": "pip",
+      "category": "devRuntime",
+      "paths": [
+        "~/Library/Caches/pip"
+      ],
+      "tier": "safe",
+      "granularity": "directory",
+      "methods": [
+        {
+          "command": [
+            "pip3",
+            "cache",
+            "purge"
+          ]
+        },
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "Python パッケージのキャッシュ"
+    },
+    {
+      "id": "pnpm.store",
+      "tool": "pnpm",
+      "category": "devRuntime",
+      "paths": [
+        "~/Library/pnpm/store"
+      ],
+      "tier": "safe",
+      "granularity": "directory",
+      "methods": [
+        {
+          "command": [
+            "pnpm",
+            "store",
+            "prune"
+          ]
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "どのプロジェクトからも使われていないパッケージだけを削除します"
+    },
+    {
+      "id": "yarn.cache",
+      "tool": "Yarn",
+      "category": "devRuntime",
+      "paths": [
+        "~/Library/Caches/Yarn"
+      ],
+      "tier": "safe",
+      "granularity": "directory",
+      "methods": [
+        {
+          "command": [
+            "yarn",
+            "cache",
+            "clean"
+          ]
+        },
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "パッケージのキャッシュ"
+    },
+    {
+      "id": "bun.cache",
+      "tool": "Bun",
+      "category": "devRuntime",
+      "paths": [
+        "~/.bun/install/cache"
+      ],
+      "tier": "safe",
+      "granularity": "directory",
+      "methods": [
+        {
+          "command": [
+            "bun",
+            "pm",
+            "cache",
+            "rm"
+          ],
+          "binaryCandidates": [
+            "~/.bun/bin/bun"
+          ]
+        },
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "パッケージのキャッシュ"
+    },
+    {
+      "id": "homebrew.cache",
+      "tool": "Homebrew",
+      "category": "devRuntime",
+      "paths": [
+        "~/Library/Caches/Homebrew"
+      ],
+      "tier": "safe",
+      "granularity": "directory",
+      "methods": [
+        {
+          "command": [
+            "brew",
+            "cleanup",
+            "--prune=all"
+          ]
+        },
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "ダウンロード済みのインストーラ"
+    },
+    {
+      "id": "playwright.browsers",
+      "tool": "Playwright",
+      "category": "devRuntime",
+      "paths": [
+        "~/Library/Caches/ms-playwright"
+      ],
+      "tier": "redownloadable",
+      "granularity": "children",
+      "methods": [
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "テスト用ブラウザ"
+    },
+    {
+      "id": "typescript.cache",
+      "tool": "TypeScript",
+      "category": "devRuntime",
+      "paths": [
+        "~/Library/Caches/typescript"
+      ],
+      "tier": "safe",
+      "granularity": "directory",
+      "methods": [
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "型定義のキャッシュ"
+    },
+    {
+      "id": "xcode.derived",
+      "tool": "Xcode",
+      "category": "devRuntime",
+      "paths": [
+        "~/Library/Developer/Xcode/DerivedData"
+      ],
+      "tier": "safe",
+      "granularity": "children",
+      "methods": [
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "ビルドの中間ファイル",
+      "process": {
+        "bundleIDs": [
+          "com.apple.dt.Xcode"
+        ]
+      }
+    },
+    {
+      "id": "xcode.devicesupport",
+      "tool": "Xcode",
+      "category": "devRuntime",
+      "paths": [
+        "~/Library/Developer/Xcode/iOS DeviceSupport"
+      ],
+      "tier": "redownloadable",
+      "granularity": "children",
+      "methods": [
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "実機デバッグ用のシンボル（接続すると再作成されます）",
+      "process": {
+        "bundleIDs": [
+          "com.apple.dt.Xcode"
+        ]
+      }
+    },
+    {
+      "id": "xcode.simulators",
+      "tool": "Xcode",
+      "category": "devRuntime",
+      "paths": [
+        "~/Library/Developer/CoreSimulator"
+      ],
+      "tier": "redownloadable",
+      "granularity": "directory",
+      "methods": [
+        {
+          "command": [
+            "xcrun",
+            "simctl",
+            "delete",
+            "unavailable"
+          ],
+          "binaryCandidates": [
+            "/usr/bin/xcrun"
+          ]
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "使えなくなったシミュレータだけを削除します",
+      "process": {
+        "bundleIDs": [
+          "com.apple.dt.Xcode"
+        ]
+      }
+    },
+    {
+      "id": "docker.data",
+      "tool": "Docker",
+      "category": "container",
+      "paths": [
+        "~/Library/Containers/com.docker.docker"
+      ],
+      "tier": "caution",
+      "granularity": "directory",
+      "methods": [
+        {
+          "command": [
+            "docker",
+            "system",
+            "prune",
+            "-f"
+          ],
+          "binaryCandidates": [
+            "/usr/local/bin/docker",
+            "/opt/homebrew/bin/docker",
+            "~/.docker/bin/docker"
+          ]
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "ディスクイメージはゴミ箱へ移動できません。prune しても縮まない場合があります"
+    }
+  ]
+}

@@ -1,0 +1,447 @@
+import AppKit
+import Foundation
+import ServiceManagement
+
+@MainActor
+final class PopoverViewModel: ObservableObject {
+    @Published private(set) var volumeInfo: VolumeInfo?
+    @Published private(set) var scanState: ScanState = .idle
+    @Published private(set) var displayedFolders: [FileItem] = []
+    @Published private(set) var displayedFiles: [FileItem] = []
+    @Published private(set) var scannedItemCount = 0
+    @Published private(set) var skippedItemCount = 0
+    @Published private(set) var currentTopLevelName: String?
+    @Published private(set) var lastScanDate: Date?
+    @Published private(set) var launchAtLoginStatus: SMAppService.Status = .notRegistered
+    @Published var launchAtLoginError: String?
+    @Published private(set) var deleteFeedback: DeleteFeedback?
+    @Published private(set) var deletingItemID: String?
+
+    @Published var selectedTab: PopoverTab = .storage
+    @Published private(set) var aiScanState: ScanState = .idle
+    @Published private(set) var candidates: [CleanupCandidate] = []
+    @Published private(set) var runningSnapshot: RunningSnapshot = .empty
+    @Published private(set) var ledgerBytes: Int64 = 0
+    @Published private(set) var aiLastScanDate: Date?
+    @Published private(set) var isCleaning = false
+    @Published private(set) var isAwaitingCleanupConfirmation = false
+    @Published var aiCategoryFilter: RuleCategory?
+    @Published var aiSortOrder: AISortOrder = .size
+
+    let preferences: SukimaPreferences
+
+    var onDeleteRequested: ((FileItem) -> Void)?
+    var onCleanupRequested: (([CleanupPlanItem]) -> Void)?
+    var onPurgeLedgerRequested: ((Int64) -> Void)?
+    var onOpenSettingsRequested: (() -> Void)?
+    var onOpenLoginItemsSettings: (() -> Void)?
+
+    let exclusions = ScanExclusions()
+    let protectedPaths = ProtectedPaths()
+
+    func isDeletable(_ url: URL) -> Bool {
+        !protectedPaths.contains(url)
+            && !exclusions.contains(url)
+            && !PackagePaths.isInsidePackage(url)
+    }
+
+    private var allTopFolders: [FileItem] = []
+    private var allTopFiles: [FileItem] = []
+    private var scanTask: Task<Void, Never>?
+    private var deleteFeedbackDismissTask: Task<Void, Never>?
+    private var hasStartedInitialScan = false
+
+    private let volumeProvider = VolumeInfoProvider()
+    private let scanner = DiskScanner()
+    private let trashService: any TrashRecycling
+    private let launchAtLogin = LaunchAtLogin()
+    private let ledger: TrashLedger
+    private let planner: CleanupPlanner
+    private let executor: any CleanupExecuting
+    private let aiScanProvider: @Sendable () -> AsyncStream<CleanupCandidate>
+    private let runningSnapshotProvider: @MainActor () -> RunningSnapshot
+    private var aiScanTask: Task<Void, Never>?
+
+    init(
+        trashService: any TrashRecycling = TrashService(),
+        preferences: SukimaPreferences? = nil,
+        ledger: TrashLedger = .makeDefault(),
+        runner: any ToolCommandRunning = ToolCommandRunner(),
+        executor: (any CleanupExecuting)? = nil,
+        aiScanProvider: (@Sendable () -> AsyncStream<CleanupCandidate>)? = nil,
+        runningSnapshotProvider: @escaping @MainActor () -> RunningSnapshot = { RunningToolDetector.snapshot() }
+    ) {
+        self.trashService = trashService
+        self.preferences = preferences ?? SukimaPreferences()
+        self.ledger = ledger
+        self.planner = CleanupPlanner(runner: runner)
+        self.runningSnapshotProvider = runningSnapshotProvider
+
+        let home = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL
+        self.executor = executor ?? CleanupExecutor(
+            trash: trashService,
+            runner: runner,
+            ledger: ledger,
+            guardian: Self.makeGuardian(home: home, rules: RulePackLoader.loadDefault(home: home))
+        )
+        self.aiScanProvider = aiScanProvider ?? {
+            let rules = RulePackLoader.loadDefault(home: home)
+            return AICacheScanner(home: home, rules: rules).scan()
+        }
+    }
+
+    nonisolated static func makeGuardian(home: URL, rules: [CleanupRule]) -> AICacheSafetyGuard {
+        AICacheSafetyGuard(home: home, allowedRoots: rules.flatMap { RulePackLoader.expandedURLs(for: $0, home: home) })
+    }
+
+    // MARK: - AI cache state
+
+    var isScanningAI: Bool {
+        if case .scanning = aiScanState { return true }
+        return false
+    }
+
+    var isAIInteractionLocked: Bool {
+        isScanningAI || isCleaning || isAwaitingCleanupConfirmation || isDeleting
+    }
+
+    var aiTotalBytes: Int64 {
+        candidates.reduce(0) { $0 + $1.reclaimableBytes }
+    }
+
+    var safeCandidates: [CleanupCandidate] {
+        candidates.filter { $0.tier == .safe }
+    }
+
+    var safeReclaimableBytes: Int64 {
+        safeCandidates.reduce(0) { $0 + $1.reclaimableBytes }
+    }
+
+    var filteredCandidates: [CleanupCandidate] {
+        let filtered = candidates.filter { aiCategoryFilter == nil || $0.category == aiCategoryFilter }
+        switch aiSortOrder {
+        case .size:
+            return filtered.sorted { $0.reclaimableBytes > $1.reclaimableBytes }
+        case .oldest:
+            return filtered.sorted {
+                ($0.lastUsed ?? .distantFuture) < ($1.lastUsed ?? .distantFuture)
+            }
+        }
+    }
+
+    var canPurgeLedger: Bool {
+        preferences.allowPurgingSukimaTrash && ledgerBytes > 0
+    }
+
+    func isHostRunning(_ candidate: CleanupCandidate) -> Bool {
+        runningSnapshot.matches(candidate.hostProcess)
+    }
+
+    var isScanning: Bool {
+        if case .scanning = scanState {
+            return true
+        }
+        return false
+    }
+
+    var isDeleting: Bool {
+        deletingItemID != nil
+    }
+
+    var isInteractionLocked: Bool {
+        isScanning || isDeleting || isCleaning || isAwaitingCleanupConfirmation
+    }
+
+    var lastScanDateText: String {
+        guard let lastScanDate else {
+            return "未スキャン"
+        }
+        return lastScanDate.formatted(date: .abbreviated, time: .shortened)
+    }
+
+    func onPopoverAppear() {
+        refreshVolumeInfo()
+        refreshLaunchAtLoginStatus()
+
+        refreshLedger()
+
+        guard !hasStartedInitialScan else { return }
+        hasStartedInitialScan = true
+        startScan()
+        startAIScan()
+    }
+
+    func refreshVolumeInfo() {
+        do {
+            volumeInfo = try volumeProvider.fetchVolumeInfo()
+        } catch {
+            volumeInfo = nil
+        }
+    }
+
+    func refreshLaunchAtLoginStatus() {
+        launchAtLoginStatus = launchAtLogin.status
+    }
+
+    func startScan() {
+        guard !isDeleting else { return }
+
+        scanTask?.cancel()
+
+        scanState = .scanning
+        scannedItemCount = 0
+        skippedItemCount = 0
+        currentTopLevelName = nil
+
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let exclusions = self.exclusions
+
+        scanTask = Task {
+            do {
+                let stream = scanner.scan(root: home, exclusions: exclusions)
+                for try await update in stream {
+                    guard !Task.isCancelled else { return }
+                    apply(update)
+                }
+
+                guard !Task.isCancelled else { return }
+                scanState = .finished
+                lastScanDate = Date()
+            } catch {
+                guard !Task.isCancelled else { return }
+                scanState = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    func rescan() {
+        startScan()
+    }
+
+    func rescanActiveTab() {
+        if selectedTab == .aiCache {
+            startAIScan()
+        } else {
+            startScan()
+        }
+    }
+
+    // MARK: - AI cache scan
+
+    func startAIScan() {
+        guard !isCleaning else { return }
+        aiScanTask?.cancel()
+        aiScanState = .scanning
+        candidates = []
+        runningSnapshot = runningSnapshotProvider()
+
+        let stream = aiScanProvider()
+        aiScanTask = Task {
+            var found: [CleanupCandidate] = []
+            for await candidate in stream {
+                guard !Task.isCancelled else { return }
+                found.append(candidate)
+                candidates = found
+            }
+            guard !Task.isCancelled else { return }
+            aiScanState = .finished
+            aiLastScanDate = Date()
+        }
+    }
+
+    var aiLastScanDateText: String {
+        guard let aiLastScanDate else { return "未スキャン" }
+        return aiLastScanDate.formatted(date: .abbreviated, time: .shortened)
+    }
+
+    // MARK: - Cleanup
+
+    func requestCleanup(_ selection: [CleanupCandidate]) {
+        guard !isAIInteractionLocked, !selection.isEmpty else { return }
+        clearDeleteFeedback()
+        runningSnapshot = runningSnapshotProvider()
+        let items = planner.plan(selection, running: runningSnapshot)
+        isAwaitingCleanupConfirmation = true
+        onCleanupRequested?(items)
+    }
+
+    func cancelCleanup() {
+        isAwaitingCleanupConfirmation = false
+    }
+
+    func confirmCleanup(_ items: [CleanupPlanItem]) async {
+        isAwaitingCleanupConfirmation = false
+        guard !items.isEmpty else { return }
+
+        isCleaning = true
+        NSApp.activate(ignoringOtherApps: true)
+        let report = await executor.execute(items)
+
+        let gone = report.results.flatMap(\.urls).filter { !FileManager.default.fileExists(atPath: $0.path) }
+        ScanListUpdater.removeURLs(gone, fromFolders: &allTopFolders, files: &allTopFiles)
+        displayedFolders = Array(allTopFolders.prefix(5))
+        displayedFiles = Array(allTopFiles.prefix(5))
+
+        isCleaning = false
+        refreshVolumeInfo()
+        refreshLedger()
+        setDeleteFeedback(report.failures.isEmpty ? .success(report.summaryMessage) : .failure(report.summaryMessage))
+        startAIScan()
+    }
+
+    // MARK: - Trash ledger
+
+    func refreshLedger() {
+        ledgerBytes = ledger.totalBytes
+    }
+
+    func requestPurgeLedger() {
+        guard preferences.allowPurgingSukimaTrash, ledgerBytes > 0, !isAIInteractionLocked else { return }
+        isAwaitingCleanupConfirmation = true
+        onPurgeLedgerRequested?(ledgerBytes)
+    }
+
+    func confirmPurgeLedger() async {
+        isAwaitingCleanupConfirmation = false
+        guard preferences.allowPurgingSukimaTrash else { return }
+
+        isCleaning = true
+        let ledger = self.ledger
+        let result = await Task.detached { ledger.purge() }.value
+        isCleaning = false
+
+        refreshVolumeInfo()
+        refreshLedger()
+        if result.failedCount > 0 {
+            setDeleteFeedback(.failure("\(ByteFormat.string(from: result.freedBytes)) を完全に削除しました（\(result.failedCount) 件は削除できませんでした）"))
+        } else {
+            setDeleteFeedback(.success("\(ByteFormat.string(from: result.freedBytes)) を完全に削除しました"))
+        }
+    }
+
+    func openTrash() {
+        let trash = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".Trash")
+        NSWorkspace.shared.open(trash)
+    }
+
+    func openSettings() {
+        onOpenSettingsRequested?()
+    }
+
+    func requestDelete(_ item: FileItem) {
+        guard !isInteractionLocked else { return }
+        guard isDeletable(item.url) else { return }
+        clearDeleteFeedback()
+        deletingItemID = item.id
+        onDeleteRequested?(item)
+    }
+
+    func cancelDelete() {
+        deletingItemID = nil
+    }
+
+    func confirmDelete(_ item: FileItem, including additionalURLs: [URL] = []) async {
+        guard !isScanning else {
+            deletingItemID = nil
+            return
+        }
+
+        deletingItemID = item.id
+        NSApp.activate(ignoringOtherApps: true)
+
+        var urlsToRecycle = additionalURLs
+        if !urlsToRecycle.contains(where: { $0.standardizedFileURL == item.url.standardizedFileURL }) {
+            urlsToRecycle.insert(item.url, at: 0)
+        }
+
+        do {
+            let movedURLs = try await trashService.recycle(urlsToRecycle)
+            ScanListUpdater.removeItem(item, fromFolders: &allTopFolders, files: &allTopFiles)
+            ScanListUpdater.removeURLs(movedURLs, fromFolders: &allTopFolders, files: &allTopFiles)
+            displayedFolders = Array(allTopFolders.prefix(5))
+            displayedFiles = Array(allTopFiles.prefix(5))
+            refreshVolumeInfo()
+
+            var message = movedURLs.count > 1
+                ? "ゴミ箱に移動しました: \(item.name)（関連 \(movedURLs.count) 件）"
+                : "ゴミ箱に移動しました: \(item.name)"
+            message += "。空き容量を実際に増やすにはゴミ箱を空にしてください。"
+            if item.isDirectory {
+                message += " 一覧が古い可能性があります。再スキャンしてください。"
+            }
+            setDeleteFeedback(.success(message))
+        } catch is TrashError {
+            setDeleteFeedback(.failure("対象が見つかりませんでした（一覧が古い可能性があります）"))
+        } catch {
+            setDeleteFeedback(.failure("ゴミ箱への移動に失敗しました: \(error.localizedDescription)"))
+        }
+
+        deletingItemID = nil
+    }
+
+    func revealInFinder(_ item: FileItem) {
+        NSWorkspace.shared.activateFileViewerSelecting([item.url])
+    }
+
+    func setLaunchAtLogin(enabled: Bool) {
+        launchAtLoginError = nil
+
+        do {
+            try launchAtLogin.setEnabled(enabled)
+            refreshLaunchAtLoginStatus()
+        } catch {
+            launchAtLoginError = error.localizedDescription
+            refreshLaunchAtLoginStatus()
+        }
+    }
+
+    func openLoginItemsSettings() {
+        onOpenLoginItemsSettings?()
+    }
+
+    func performOpenLoginItemsSettings() {
+        launchAtLogin.openSystemSettings()
+    }
+
+    func quit() {
+        NSApp.terminate(nil)
+    }
+
+    private func apply(_ update: ScanUpdate) {
+        allTopFolders = update.topFolders
+        allTopFiles = update.topFiles
+        displayedFolders = Array(update.topFolders.prefix(5))
+        displayedFiles = Array(update.topFiles.prefix(5))
+        scannedItemCount = update.scannedItemCount
+        skippedItemCount = update.skippedItemCount
+        currentTopLevelName = update.currentTopLevelName
+
+        if update.isFinal {
+            scanState = .finished
+            lastScanDate = Date()
+        } else if case .failed = scanState {
+            // Keep failed state until user rescans.
+        } else {
+            scanState = .scanning
+        }
+    }
+
+    private func setDeleteFeedback(_ feedback: DeleteFeedback) {
+        deleteFeedbackDismissTask?.cancel()
+        deleteFeedback = feedback
+
+        deleteFeedbackDismissTask = Task {
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
+            if deleteFeedback == feedback {
+                deleteFeedback = nil
+            }
+        }
+    }
+
+    private func clearDeleteFeedback() {
+        deleteFeedbackDismissTask?.cancel()
+        deleteFeedbackDismissTask = nil
+        deleteFeedback = nil
+    }
+}
