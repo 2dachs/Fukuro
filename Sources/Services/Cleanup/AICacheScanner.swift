@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 struct DirectoryMeasurement: Sendable, Equatable {
@@ -9,40 +10,185 @@ struct DirectoryMeasurement: Sendable, Equatable {
 enum DirectoryMeasurer {
     /// Allocated size of a file or directory tree. Symlinks are not followed.
     static func measure(_ url: URL, fileManager: FileManager = .default) -> DirectoryMeasurement {
-        let keys: [URLResourceKey] = [
-            .isRegularFileKey, .totalFileAllocatedSizeKey, .fileAllocatedSizeKey, .contentModificationDateKey,
-        ]
-        var result = DirectoryMeasurement(bytes: 0, fileCount: 0, lastModified: nil)
+        measure(url, deadline: nil) ?? DirectoryMeasurement(bytes: 0, fileCount: 0, lastModified: nil)
+    }
 
-        func add(_ fileURL: URL) {
-            guard let values = try? fileURL.resourceValues(forKeys: Set(keys)),
-                  values.isRegularFile == true else { return }
-            result.bytes += Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0)
-            result.fileCount += 1
-            if let date = values.contentModificationDate,
-               result.lastModified.map({ date > $0 }) ?? true {
-                result.lastModified = date
+    /// Allocated size of a file or directory tree with an optional wall-clock deadline
+    /// (`CFAbsoluteTime`). Returns `nil` if the deadline is reached before completion.
+    /// Symlinks are not followed and other filesystems are not crossed.
+    static func measure(_ url: URL, deadline: CFAbsoluteTime?) -> DirectoryMeasurement? {
+        if let deadline, CFAbsoluteTimeGetCurrent() >= deadline { return nil }
+
+        let path = url.path
+        var rootStat = stat()
+        guard lstat(path, &rootStat) == 0 else {
+            return DirectoryMeasurement(bytes: 0, fileCount: 0, lastModified: nil)
+        }
+
+        let fileType = rootStat.st_mode & S_IFMT
+        if fileType == S_IFLNK {
+            return DirectoryMeasurement(bytes: 0, fileCount: 0, lastModified: nil)
+        }
+        if fileType == S_IFREG {
+            let mtime = timestamp(from: rootStat.st_mtimespec)
+            return DirectoryMeasurement(
+                bytes: Int64(rootStat.st_blocks) * 512,
+                fileCount: 1,
+                lastModified: Date(timeIntervalSince1970: mtime)
+            )
+        }
+        guard fileType == S_IFDIR else {
+            return DirectoryMeasurement(bytes: 0, fileCount: 0, lastModified: nil)
+        }
+
+        let rootDev = rootStat.st_dev
+        let bufferSize = 64 * 1024
+        let buffer = UnsafeMutableRawPointer.allocate(byteCount: bufferSize, alignment: 8)
+        defer { buffer.deallocate() }
+
+        var totalBytes: Int64 = 0
+        var fileCount = 0
+        var maxMtime: TimeInterval?
+
+        // Keep directory paths (not open FDs) on the stack so each worker holds at most 1 FD.
+        var stack: [String] = [path]
+
+        while let dirPath = stack.popLast() {
+            guard let scan = scanSingleDirectory(
+                path: dirPath,
+                rootDev: rootDev,
+                buffer: buffer,
+                bufferSize: bufferSize,
+                deadline: deadline
+            ) else {
+                return nil
+            }
+            totalBytes += scan.bytes
+            fileCount += scan.fileCount
+            if let mtime = scan.maxMtime, maxMtime.map({ mtime > $0 }) ?? true {
+                maxMtime = mtime
+            }
+            stack.append(contentsOf: scan.subdirectories)
+        }
+
+        return DirectoryMeasurement(
+            bytes: totalBytes,
+            fileCount: fileCount,
+            lastModified: maxMtime.map { Date(timeIntervalSince1970: $0) }
+        )
+    }
+
+    struct SingleDirectoryScan {
+        var bytes: Int64
+        var fileCount: Int
+        var maxMtime: TimeInterval?
+        var subdirectories: [String]
+    }
+
+    /// Scans direct children of a single directory using `getattrlistbulk` without recursing.
+    /// Returns `nil` if the deadline is reached mid-directory.
+    static func scanSingleDirectory(
+        path: String,
+        rootDev: dev_t,
+        buffer: UnsafeMutableRawPointer,
+        bufferSize: Int,
+        deadline: CFAbsoluteTime?
+    ) -> SingleDirectoryScan? {
+        if let deadline, CFAbsoluteTimeGetCurrent() >= deadline { return nil }
+
+        let dirFD = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard dirFD >= 0 else {
+            return SingleDirectoryScan(bytes: 0, fileCount: 0, maxMtime: nil, subdirectories: [])
+        }
+        defer { close(dirFD) }
+
+        var dirStat = stat()
+        guard fstat(dirFD, &dirStat) == 0, dirStat.st_dev == rootDev else {
+            return SingleDirectoryScan(bytes: 0, fileCount: 0, maxMtime: nil, subdirectories: [])
+        }
+
+        var attrList = attrlist()
+        attrList.bitmapcount = u_short(ATTR_BIT_MAP_COUNT)
+        attrList.commonattr = attrgroup_t(ATTR_CMN_RETURNED_ATTRS)
+            | attrgroup_t(ATTR_CMN_NAME)
+            | attrgroup_t(ATTR_CMN_OBJTYPE)
+            | attrgroup_t(ATTR_CMN_MODTIME)
+        attrList.fileattr = attrgroup_t(ATTR_FILE_ALLOCSIZE)
+
+        var totalBytes: Int64 = 0
+        var fileCount = 0
+        var maxMtime: TimeInterval?
+        var subdirectories: [String] = []
+        var checked = 0
+        let prefix = path.hasSuffix("/") ? path : path + "/"
+
+        while true {
+            let count = getattrlistbulk(dirFD, &attrList, buffer, bufferSize, UInt64(FSOPT_NOFOLLOW))
+            if count <= 0 { break }
+
+            var cursor = UnsafeRawPointer(buffer)
+            for _ in 0..<count {
+                checked += 1
+                if (checked & 0x3FF) == 0, let deadline, CFAbsoluteTimeGetCurrent() >= deadline {
+                    return nil
+                }
+
+                let entryLength = Int(cursor.loadUnaligned(as: UInt32.self))
+                guard entryLength > 0 else { break }
+                let entryStart = cursor
+                cursor = cursor.advanced(by: entryLength)
+
+                var field = entryStart.advanced(by: MemoryLayout<UInt32>.size)
+                let returned = field.loadUnaligned(as: attribute_set_t.self)
+                field = field.advanced(by: MemoryLayout<attribute_set_t>.size)
+
+                var namePtr: UnsafePointer<CChar>?
+                if (returned.commonattr & attrgroup_t(ATTR_CMN_NAME)) != 0 {
+                    let ref = field.loadUnaligned(as: attrreference_t.self)
+                    namePtr = field.advanced(by: Int(ref.attr_dataoffset)).assumingMemoryBound(to: CChar.self)
+                    field = field.advanced(by: MemoryLayout<attrreference_t>.size)
+                }
+
+                var objType: fsobj_type_t = 0
+                if (returned.commonattr & attrgroup_t(ATTR_CMN_OBJTYPE)) != 0 {
+                    objType = field.loadUnaligned(as: fsobj_type_t.self)
+                    field = field.advanced(by: MemoryLayout<fsobj_type_t>.size)
+                }
+
+                var mtime: TimeInterval?
+                if (returned.commonattr & attrgroup_t(ATTR_CMN_MODTIME)) != 0 {
+                    let ts = field.loadUnaligned(as: timespec.self)
+                    mtime = timestamp(from: ts)
+                    field = field.advanced(by: MemoryLayout<timespec>.size)
+                }
+
+                var allocSize: Int64 = 0
+                if (returned.fileattr & attrgroup_t(ATTR_FILE_ALLOCSIZE)) != 0 {
+                    allocSize = field.loadUnaligned(as: off_t.self)
+                }
+
+                if objType == VREG.rawValue {
+                    totalBytes += allocSize
+                    fileCount += 1
+                    if let mtime, maxMtime.map({ mtime > $0 }) ?? true {
+                        maxMtime = mtime
+                    }
+                } else if objType == VDIR.rawValue, let namePtr {
+                    subdirectories.append(prefix + String(cString: namePtr))
+                }
             }
         }
 
-        var isDirectory: ObjCBool = false
-        guard fileManager.fileExists(atPath: url.path, isDirectory: &isDirectory) else { return result }
-        if !isDirectory.boolValue {
-            add(url)
-            return result
-        }
+        return SingleDirectoryScan(
+            bytes: totalBytes,
+            fileCount: fileCount,
+            maxMtime: maxMtime,
+            subdirectories: subdirectories
+        )
+    }
 
-        guard let enumerator = fileManager.enumerator(
-            at: url,
-            includingPropertiesForKeys: keys,
-            options: [],
-            errorHandler: { _, _ in true }
-        ) else { return result }
-
-        for case let fileURL as URL in enumerator {
-            add(fileURL)
-        }
-        return result
+    private static func timestamp(from ts: timespec) -> TimeInterval {
+        TimeInterval(ts.tv_sec) + TimeInterval(ts.tv_nsec) / 1_000_000_000
     }
 }
 

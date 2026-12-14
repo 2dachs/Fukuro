@@ -431,7 +431,7 @@ final class PopoverViewModel: ObservableObject {
         let duplicateProvider = self.duplicateModelProvider
 
         secondaryDiscoveryTask = Task {
-            async let discoveredUnknown = Task.detached(priority: .utility) {
+            async let discoveredUnknown = Task.detached(priority: .medium) {
                 unknownProvider(ignored)
             }.value
             async let discoveredDuplicates = Task.detached(priority: .utility) {

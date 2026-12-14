@@ -153,6 +153,47 @@ final class UnknownCacheDiscovererTests: XCTestCase {
         let pack = try RulePackLoader.decode(loadedData)
         XCTAssertEqual(pack.rules.count, 1)
     }
+
+    func testParallelDiscoveryMatchesSequentialAndRespectsTimeBudget() throws {
+        let home = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: home) }
+
+        for idx in 1...6 {
+            let root = home.appendingPathComponent("Library/Caches/Tool\(idx)", isDirectory: true)
+            for sub in 1...3 {
+                let file = root.appendingPathComponent("sub\(sub)/data.bin")
+                try writeBytes(file, count: idx * 4_096)
+            }
+        }
+
+        // Symlink inside a cache should not be followed.
+        let outside = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: outside) }
+        try writeBytes(outside.appendingPathComponent("huge.bin"), count: 65_536)
+        let linkURL = home.appendingPathComponent("Library/Caches/Tool1/external-link")
+        try FileManager.default.createSymbolicLink(at: linkURL, withDestinationURL: outside)
+
+        let sequential = UnknownCacheDiscoverer(
+            home: home, rules: [], minimumBytes: 8_192, maxConcurrency: 1, timeBudget: nil
+        ).discover()
+        let parallel = UnknownCacheDiscoverer(
+            home: home, rules: [], minimumBytes: 8_192, maxConcurrency: 4, timeBudget: 30
+        ).discover()
+
+        XCTAssertEqual(parallel.count, sequential.count)
+        XCTAssertEqual(parallel.map(\.name), sequential.map(\.name))
+        XCTAssertEqual(parallel.map(\.bytes), sequential.map(\.bytes))
+
+        // Tool1 must not include the 64 KB symlink target.
+        let tool1 = try XCTUnwrap(parallel.first { $0.name == "Tool1" })
+        XCTAssertLessThan(tool1.bytes, 65_536)
+
+        // Zero time budget stops immediately without returning partial entries.
+        let timedOut = UnknownCacheDiscoverer(
+            home: home, rules: [], minimumBytes: 1, maxConcurrency: 4, timeBudget: 0
+        ).discover()
+        XCTAssertTrue(timedOut.isEmpty)
+    }
 }
 
 // MARK: - AutoCleanupEngine
