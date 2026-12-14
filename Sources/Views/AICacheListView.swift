@@ -6,6 +6,7 @@ struct AICacheListView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            alertsSection
             suggestionsSection
             summaryBar
             filterBar
@@ -33,8 +34,32 @@ struct AICacheListView: View {
                     )
                 }
             }
+
+            unknownCachesSection
+            duplicateModelsSection
         }
         .frame(width: width, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private var alertsSection: some View {
+        if !viewModel.activeAlerts.isEmpty {
+            VStack(alignment: .leading, spacing: 3) {
+                ForEach(viewModel.activeAlerts) { alert in
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                        Text(alert.message)
+                            .font(.caption2)
+                            .lineLimit(2)
+                    }
+                }
+            }
+            .padding(6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.orange.opacity(0.12)))
+        }
     }
 
     @ViewBuilder
@@ -67,6 +92,12 @@ struct AICacheListView: View {
                 Text("安全に整理できる量 \(ByteFormat.string(from: viewModel.safeReclaimableBytes))（\(viewModel.safeCandidates.count) 件）")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
+                if let growth = viewModel.growthSummary {
+                    Text("推移: \(growth.text)")
+                        .font(.system(size: 10))
+                        .foregroundStyle(growth.deltaBytes > 0 ? .orange : .secondary)
+                        .lineLimit(1)
+                }
             }
             Spacer()
             AppKitActionButton(
@@ -103,6 +134,93 @@ struct AICacheListView: View {
             .frame(width: 130)
 
             Spacer()
+        }
+    }
+
+    @ViewBuilder
+    private var unknownCachesSection: some View {
+        if !viewModel.unknownCaches.isEmpty {
+            Divider().padding(.top, 4)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("未分類の大きいキャッシュ（\(viewModel.unknownCaches.count) 件）")
+                    .font(.caption.weight(.semibold))
+                ForEach(viewModel.unknownCaches.prefix(5)) { item in
+                    HStack(spacing: 6) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(item.name)
+                                .font(.caption)
+                                .lineLimit(1)
+                                .contentShape(Rectangle())
+                                .onTapGesture { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
+                                .help("Finderで表示")
+                            Text(item.parentLabel)
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 4)
+                        Text(ByteFormat.string(from: item.bytes))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                        AppKitActionButton(
+                            title: "ルールに追加",
+                            isEnabled: !viewModel.isAIInteractionLocked,
+                            isDestructive: false,
+                            action: { viewModel.approveUnknownCache(item) }
+                        )
+                        .frame(width: 84, height: 22)
+                        AppKitActionButton(
+                            title: "非表示",
+                            isEnabled: true,
+                            isDestructive: false,
+                            action: { viewModel.ignoreUnknownCache(item) }
+                        )
+                        .frame(width: 48, height: 22)
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var duplicateModelsSection: some View {
+        if !viewModel.duplicateModelGroups.isEmpty {
+            Divider().padding(.top, 4)
+            VStack(alignment: .leading, spacing: 4) {
+                let totalWasted = viewModel.duplicateModelGroups.reduce(Int64(0)) { $0 + $1.wastedBytes }
+                Text("重複しているモデル（\(viewModel.duplicateModelGroups.count) 組 · 重複分 \(ByteFormat.string(from: totalWasted))）")
+                    .font(.caption.weight(.semibold))
+                Text("残すファイルを確認し、不要な方を Finder で整理できます")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                ForEach(viewModel.duplicateModelGroups.prefix(4)) { group in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(ByteFormat.string(from: group.fileSize)) × \(group.files.count) 件")
+                            .font(.caption2.weight(.medium))
+                        ForEach(group.files) { file in
+                            HStack(spacing: 4) {
+                                Text("· \(file.toolName): \(file.displayName)")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Spacer(minLength: 4)
+                                AppKitActionButton(
+                                    title: "Finder",
+                                    isEnabled: true,
+                                    isDestructive: false,
+                                    action: { NSWorkspace.shared.activateFileViewerSelecting([file.url]) }
+                                )
+                                .frame(width: 50, height: 20)
+                            }
+                        }
+                    }
+                    .padding(6)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.secondary.opacity(0.08)))
+                }
+            }
         }
     }
 }

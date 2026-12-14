@@ -13,12 +13,14 @@ struct SettingsView: View {
     var body: some View {
         Form {
             generalSection
+            notificationsSection
+            autoCleanSection
             trashSection
             projectFoldersSection
             rulesSection
         }
         .formStyle(.grouped)
-        .frame(width: 520, height: 600)
+        .frame(width: 540, height: 660)
         .onAppear {
             viewModel.refreshLaunchAtLoginStatus()
             loadRules()
@@ -50,6 +52,63 @@ struct SettingsView: View {
 
             Picker("モデルを「更新なし」とみなす日数", selection: $preferences.staleDays) {
                 ForEach(SukimaPreferences.staleDayOptions, id: \.self) { Text("\($0) 日").tag($0) }
+            }
+        }
+    }
+
+    private var notificationsSection: some View {
+        Section("通知と警告") {
+            Toggle("容量低下・急増時にローカル通知を送る", isOn: $preferences.notificationsEnabled)
+            Picker("空き容量の警告しきい値", selection: $preferences.lowDiskThresholdGB) {
+                ForEach(SukimaPreferences.lowDiskThresholdOptions, id: \.self) { Text("\($0) GB 未満").tag($0) }
+            }
+            Picker("1 日の AI キャッシュ増加警告", selection: $preferences.dailyGrowthThresholdGB) {
+                ForEach(SukimaPreferences.dailyGrowthThresholdOptions, id: \.self) { Text("+\($0) GB 以上").tag($0) }
+            }
+        }
+    }
+
+    private var autoCleanSection: some View {
+        Section("自動クリーン") {
+            Toggle("バックグラウンドで安全キャッシュを自動整理する", isOn: $preferences.autoCleanEnabled)
+            Text("オンにすると、6 時間ごとの定期チェック時に、下で選んだ「安全」ルールだけを自動整理します。実行中のツールはスキップされ、完全削除は行いません。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if preferences.autoCleanEnabled {
+                let safeRules = rules.filter { $0.tier == .safe }
+                ForEach(safeRules) { rule in
+                    Toggle(isOn: binding(forAutoCleanRule: rule.id)) {
+                        Text("\(rule.tool) · \(rule.detail ?? rule.id)")
+                            .font(.caption)
+                            .lineLimit(1)
+                    }
+                }
+
+                HStack {
+                    Button("今すぐ自動クリーンを実行") {
+                        Task { await viewModel.runAutoCleanupNow() }
+                    }
+                    .controlSize(.small)
+                    .disabled(viewModel.isAIInteractionLocked || preferences.autoCleanRuleIDs.isEmpty)
+                    Spacer()
+                }
+            }
+
+            if !viewModel.autoCleanupLogs.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("最近の実行ログ")
+                        .font(.caption.weight(.semibold))
+                        .padding(.top, 2)
+                    ForEach(viewModel.autoCleanupLogs.prefix(5)) { entry in
+                        HStack {
+                            Text(entry.title).font(.caption2).lineLimit(1)
+                            Spacer()
+                            Text(entry.summaryText).font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                }
             }
         }
     }
@@ -151,6 +210,15 @@ struct SettingsView: View {
             get: { !preferences.disabledRuleIDs.contains(id) },
             set: { isOn in
                 if isOn { preferences.disabledRuleIDs.remove(id) } else { preferences.disabledRuleIDs.insert(id) }
+            }
+        )
+    }
+
+    private func binding(forAutoCleanRule id: String) -> Binding<Bool> {
+        Binding(
+            get: { preferences.autoCleanRuleIDs.contains(id) },
+            set: { isOn in
+                if isOn { preferences.autoCleanRuleIDs.insert(id) } else { preferences.autoCleanRuleIDs.remove(id) }
             }
         )
     }
