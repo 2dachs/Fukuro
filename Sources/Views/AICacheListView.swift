@@ -6,6 +6,7 @@ struct AICacheListView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            suggestionsSection
             summaryBar
             filterBar
 
@@ -25,6 +26,7 @@ struct AICacheListView: View {
                     AICacheRow(
                         candidate: candidate,
                         isHostRunning: viewModel.isHostRunning(candidate),
+                        staleDays: viewModel.preferences.staleDays,
                         isLocked: viewModel.isAIInteractionLocked,
                         onClean: { viewModel.requestCleanup([candidate]) },
                         onReveal: { NSWorkspace.shared.activateFileViewerSelecting([candidate.url]) }
@@ -33,6 +35,28 @@ struct AICacheListView: View {
             }
         }
         .frame(width: width, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private var suggestionsSection: some View {
+        let suggestions = viewModel.suggestions
+        if !suggestions.isEmpty, !viewModel.isScanningAI {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("おすすめ: \(suggestions.count) 回の操作で \(ByteFormat.string(from: viewModel.suggestionsTotalBytes)) 空けられます")
+                    .font(.caption.weight(.semibold))
+
+                ForEach(suggestions) { suggestion in
+                    SuggestionCard(
+                        suggestion: suggestion,
+                        isLocked: viewModel.isAIInteractionLocked,
+                        onSelect: { viewModel.requestCleanup(suggestion.candidates, preselectAll: true) }
+                    )
+                }
+            }
+            .padding(.bottom, 4)
+
+            Divider()
+        }
     }
 
     private var summaryBar: some View {
@@ -86,6 +110,7 @@ struct AICacheListView: View {
 private struct AICacheRow: View {
     let candidate: CleanupCandidate
     let isHostRunning: Bool
+    let staleDays: Int
     let isLocked: Bool
     let onClean: () -> Void
     let onReveal: () -> Void
@@ -105,8 +130,8 @@ private struct AICacheRow: View {
                             .contentShape(Rectangle())
                             .onTapGesture(perform: onReveal)
                             .help("Finderで表示")
-                        if let days = candidate.daysSinceLastUsed(), candidate.isStale() {
-                            Badge(text: "\(days)日未使用", color: .secondary)
+                        if let days = candidate.daysSinceLastUsed(), candidate.isStale(thresholdDays: staleDays) {
+                            Badge(text: "\(days)日更新なし", color: .secondary)
                         }
                         if isHostRunning {
                             Badge(text: "実行中", color: .orange)
@@ -183,5 +208,40 @@ struct Badge: View {
             .background(RoundedRectangle(cornerRadius: 3).fill(color.opacity(0.15)))
             .lineLimit(1)
             .fixedSize()
+    }
+}
+
+private struct SuggestionCard: View {
+    let suggestion: Suggestion
+    let isLocked: Bool
+    let onSelect: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(suggestion.title)
+                    .font(.caption)
+                    .lineLimit(1)
+                Text(suggestion.detail)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Text(ByteFormat.string(from: suggestion.totalBytes))
+                .font(.caption.weight(.semibold))
+                .monospacedDigit()
+            AppKitActionButton(
+                title: "確認…",
+                isEnabled: !isLocked,
+                isDestructive: false,
+                accessibilityLabel: "\(suggestion.title)を確認",
+                action: onSelect
+            )
+            .frame(width: 60, height: 24)
+        }
+        .padding(.vertical, 5)
+        .padding(.horizontal, 8)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.accentColor.opacity(0.1)))
     }
 }

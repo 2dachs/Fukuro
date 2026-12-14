@@ -54,19 +54,16 @@
         "~/.claude/projects"
       ],
       "tier": "caution",
-      "granularity": "children",
-      "methods": [
-        {
-          "trash": true
-        }
-      ],
+      "granularity": "analyzer",
+      "methods": [],
       "verified": "2026-12",
       "detail": "プロジェクトごとの会話履歴",
       "process": {
         "names": [
           "claude"
         ]
-      }
+      },
+      "analyzer": "claude-projects"
     },
     {
       "id": "claude-desktop.cache",
@@ -231,14 +228,11 @@
         "~/.t3/worktrees"
       ],
       "tier": "caution",
-      "granularity": "children",
-      "methods": [
-        {
-          "trash": true
-        }
-      ],
+      "granularity": "analyzer",
+      "methods": [],
       "verified": "2026-12",
-      "detail": "エージェントが作った作業ツリー（未コミットの変更が含まれる場合があります）"
+      "detail": "エージェントが作った作業ツリー（未コミットの変更が含まれる場合があります）",
+      "analyzer": "stale-worktrees"
     },
     {
       "id": "cursor.cache",
@@ -400,14 +394,10 @@
         "~/.ollama/models"
       ],
       "tier": "redownloadable",
-      "granularity": "directory",
-      "methods": [
-        {
-          "trash": true
-        }
-      ],
+      "granularity": "analyzer",
+      "methods": [],
       "verified": "2026-12",
-      "detail": "ダウンロード済みのモデル全体（モデル単位の整理は今後対応）",
+      "detail": "ダウンロード済みのモデル",
       "process": {
         "names": [
           "ollama"
@@ -415,7 +405,8 @@
         "bundleIDs": [
           "com.electron.ollama"
         ]
-      }
+      },
+      "analyzer": "ollama"
     },
     {
       "id": "huggingface.hub",
@@ -425,14 +416,11 @@
         "~/.cache/huggingface/hub"
       ],
       "tier": "redownloadable",
-      "granularity": "children",
-      "methods": [
-        {
-          "trash": true
-        }
-      ],
+      "granularity": "analyzer",
+      "methods": [],
       "verified": "2026-12",
-      "detail": "ダウンロード済みのモデル・データセット"
+      "detail": "ダウンロード済みのモデル・データセット",
+      "analyzer": "huggingface"
     },
     {
       "id": "lmstudio.models",
@@ -780,6 +768,194 @@
       ],
       "verified": "2026-12",
       "detail": "ディスクイメージはゴミ箱へ移動できません。prune しても縮まない場合があります"
+    },
+    {
+      "id": "codex.worktrees",
+      "tool": "Codex",
+      "category": "aiApp",
+      "paths": [
+        "~/.codex/worktrees"
+      ],
+      "tier": "redownloadable",
+      "granularity": "analyzer",
+      "methods": [],
+      "verified": "2026-12",
+      "analyzer": "stale-worktrees"
+    },
+    {
+      "id": "cursor.workspaces",
+      "tool": "Cursor",
+      "category": "aiApp",
+      "paths": [
+        "~/Library/Application Support/Cursor/User/workspaceStorage"
+      ],
+      "tier": "safe",
+      "granularity": "analyzer",
+      "methods": [],
+      "verified": "2026-12",
+      "analyzer": "workspace-storage",
+      "process": {
+        "bundleIDs": [
+          "com.todesktop.230313mzl4w4u92"
+        ]
+      }
+    },
+    {
+      "id": "vscode.workspaces",
+      "tool": "VS Code",
+      "category": "aiApp",
+      "paths": [
+        "~/Library/Application Support/Code/User/workspaceStorage"
+      ],
+      "tier": "safe",
+      "granularity": "analyzer",
+      "methods": [],
+      "verified": "2026-12",
+      "analyzer": "workspace-storage",
+      "process": {
+        "bundleIDs": [
+          "com.microsoft.VSCode"
+        ]
+      }
+    },
+    {
+      "id": "windsurf.workspaces",
+      "tool": "Windsurf",
+      "category": "aiApp",
+      "paths": [
+        "~/Library/Application Support/Windsurf/User/workspaceStorage"
+      ],
+      "tier": "safe",
+      "granularity": "analyzer",
+      "methods": [],
+      "verified": "2026-12",
+      "analyzer": "workspace-storage",
+      "process": {
+        "bundleIDs": [
+          "com.exafunction.windsurf"
+        ]
+      }
+    },
+    {
+      "id": "cline.tasks",
+      "tool": "Cline",
+      "category": "aiApp",
+      "paths": [
+        "~/Library/Application Support/{Code,Cursor}/User/globalStorage/saoudrizwan.claude-dev/tasks"
+      ],
+      "tier": "caution",
+      "granularity": "directory",
+      "methods": [
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "エージェントのタスク履歴"
+    },
+    {
+      "id": "ml.caches",
+      "tool": "ML フレームワーク",
+      "category": "localModel",
+      "paths": [
+        "~/.cache/{mlx,torch,whisper,sentence_transformers}"
+      ],
+      "tier": "redownloadable",
+      "granularity": "directory",
+      "methods": [
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "ダウンロード済みの重み・モデル"
+    },
+    {
+      "id": "cargo.registry",
+      "tool": "Cargo",
+      "category": "devRuntime",
+      "paths": [
+        "~/.cargo/registry"
+      ],
+      "tier": "safe",
+      "granularity": "directory",
+      "methods": [
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "クレートのダウンロードキャッシュ"
+    },
+    {
+      "id": "go.modcache",
+      "tool": "Go",
+      "category": "devRuntime",
+      "paths": [
+        "~/go/pkg/mod"
+      ],
+      "tier": "safe",
+      "granularity": "directory",
+      "methods": [
+        {
+          "command": [
+            "go",
+            "clean",
+            "-modcache"
+          ],
+          "binaryCandidates": [
+            "/opt/homebrew/bin/go",
+            "/usr/local/go/bin/go"
+          ]
+        },
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "モジュールのキャッシュ"
+    },
+    {
+      "id": "gradle.caches",
+      "tool": "Gradle",
+      "category": "devRuntime",
+      "paths": [
+        "~/.gradle/caches"
+      ],
+      "tier": "safe",
+      "granularity": "directory",
+      "methods": [
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "ビルドのキャッシュ"
+    },
+    {
+      "id": "conda.pkgs",
+      "tool": "Conda",
+      "category": "devRuntime",
+      "paths": [
+        "~/{miniconda3,anaconda3,miniforge3,micromamba}/pkgs"
+      ],
+      "tier": "safe",
+      "granularity": "directory",
+      "methods": [
+        {
+          "command": [
+            "conda",
+            "clean",
+            "-a",
+            "-y"
+          ]
+        },
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "パッケージのキャッシュ"
     }
   ]
 }

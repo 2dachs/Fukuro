@@ -50,11 +50,38 @@ struct AICacheScanner: Sendable {
     let home: URL
     let rules: [CleanupRule]
     let maxConcurrency: Int
+    let projectRoots: [URL]
+    let context: AnalyzerContext
 
-    init(home: URL, rules: [CleanupRule], maxConcurrency: Int = 4) {
+    init(
+        home: URL,
+        rules: [CleanupRule],
+        projectRoots: [URL] = [],
+        staleDays: Int = 90,
+        git: any GitInspecting = GitInspector(),
+        maxConcurrency: Int = 4
+    ) {
         self.home = home.standardizedFileURL
         self.rules = rules
+        self.projectRoots = projectRoots.map(\.standardizedFileURL)
+        self.context = AnalyzerContext(home: home.standardizedFileURL, staleDays: staleDays, git: git)
         self.maxConcurrency = max(1, maxConcurrency)
+    }
+
+    private enum Job: Sendable {
+        case target(Target)
+        case analyzer(CleanupRule, URL)
+        case devArtifacts
+    }
+
+    /// Existing, guard-approved roots of `analyzer` rules.
+    func analyzerRoots(fileManager: FileManager = .default) -> [(rule: CleanupRule, root: URL)] {
+        let guardian = AICacheSafetyGuard(home: home)
+        return rules.filter { $0.granularity == .analyzer }.flatMap { rule in
+            RulePackLoader.expandedURLs(for: rule, home: home)
+                .filter { fileManager.fileExists(atPath: $0.path) && guardian.isValidTarget($0) }
+                .map { (rule, $0) }
+        }
     }
 
     struct Target: Sendable {
@@ -74,6 +101,8 @@ struct AICacheScanner: Sendable {
                 switch rule.granularity {
                 case .directory:
                     targets.append(Target(rule: rule, url: root))
+                case .analyzer:
+                    break
                 case .children:
                     let children = (try? fileManager.contentsOfDirectory(
                         at: root,
@@ -101,27 +130,43 @@ struct AICacheScanner: Sendable {
     }
 
     func scan() -> AsyncStream<CleanupCandidate> {
-        let targets = resolveTargets()
+        var jobs: [Job] = resolveTargets().map(Job.target)
+        jobs += analyzerRoots().map { Job.analyzer($0.rule, $0.root) }
+        if !projectRoots.isEmpty { jobs.append(.devArtifacts) }
+
         let home = self.home
         let limit = maxConcurrency
+        let context = self.context
+        let projectRoots = self.projectRoots
+        let allJobs = jobs
 
         return AsyncStream { continuation in
             let task = Task {
-                await withTaskGroup(of: CleanupCandidate?.self) { group in
-                    var iterator = targets.makeIterator()
+                await withTaskGroup(of: [CleanupCandidate].self) { group in
+                    var iterator = allJobs.makeIterator()
                     var running = 0
 
                     func addNext() -> Bool {
-                        guard let target = iterator.next() else { return false }
-                        group.addTask { Self.makeCandidate(target, home: home) }
+                        guard let job = iterator.next() else { return false }
+                        group.addTask {
+                            switch job {
+                            case .target(let target):
+                                return Self.makeCandidate(target, home: home).map { [$0] } ?? []
+                            case .analyzer(let rule, let root):
+                                guard let name = rule.analyzer, let analyzer = AnalyzerRegistry.analyzer(named: name) else { return [] }
+                                return analyzer.analyze(rule: rule, root: root, context: context)
+                            case .devArtifacts:
+                                return DevArtifactAnalyzer().analyze(projectRoots: projectRoots, context: context)
+                            }
+                        }
                         return true
                     }
 
                     while running < limit, addNext() { running += 1 }
 
-                    while let candidate = await group.next() {
+                    while let batch = await group.next() {
                         if Task.isCancelled { break }
-                        if let candidate { continuation.yield(candidate) }
+                        for candidate in batch where candidate.reclaimableBytes > 0 { continuation.yield(candidate) }
                         _ = addNext()
                     }
                 }
@@ -162,7 +207,8 @@ struct AICacheScanner: Sendable {
             reclaimableBytes: measurement.bytes,
             lastUsed: measurement.lastModified,
             methods: rule.cleanupMethods(),
-            hostProcess: rule.matcher
+            hostProcess: rule.matcher,
+            reason: rule.category == .localModel ? .model : .cache
         )
     }
 }

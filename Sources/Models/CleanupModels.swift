@@ -109,6 +109,16 @@ struct ToolProcessMatcher: Codable, Hashable, Sendable {
     var isEmpty: Bool { names.isEmpty && bundleIDs.isEmpty }
 }
 
+enum CandidateReason: String, Sendable, Hashable {
+    case cache
+    case model
+    case orphanData
+    case staleRevision
+    case unusedBlob
+    case staleWorktree
+    case devArtifact
+}
+
 struct CleanupCandidate: Identifiable, Sendable, Hashable {
     let id: String
     let ruleID: String
@@ -123,6 +133,9 @@ struct CleanupCandidate: Identifiable, Sendable, Hashable {
     /// Methods in the order declared by the rule.
     let methods: [CleanupMethod]
     let hostProcess: ToolProcessMatcher?
+    var reason: CandidateReason = .cache
+    /// Use the declared command first even for non-safe tiers (e.g. `ollama rm`).
+    var prefersCommand = false
 
     var url: URL { urls[0] }
 
