@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 @MainActor
@@ -13,6 +14,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     private var sheetCloseObserver: NSObjectProtocol?
     private var isPresentingDeleteConfirmation = false
     private var settingsWindow: NSWindow?
+    private var alertCancellable: AnyCancellable?
 
     override init() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -64,6 +66,28 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
             self?.closePopover()
             self?.viewModel.performOpenLoginItemsSettings()
         }
+
+        alertCancellable = viewModel.$activeAlerts
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] alerts in
+                self?.updateStatusItemAppearance(alerts: alerts)
+            }
+
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+            viewModel.startBackgroundMonitoring()
+        }
+    }
+
+    private func updateStatusItemAppearance(alerts: [MonitorAlert]) {
+        guard let button = statusItem.button else { return }
+        let hasAlert = !alerts.isEmpty
+        let symbolName = hasAlert ? "exclamationmark.triangle.fill" : "internaldrive"
+        if let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: "すきま") {
+            image.isTemplate = !hasAlert
+            button.image = image
+            button.contentTintColor = hasAlert ? .systemOrange : nil
+        }
+        button.toolTip = alerts.first?.title ?? "すきま"
     }
 
     @objc private func togglePopover(_ sender: AnyObject?) {

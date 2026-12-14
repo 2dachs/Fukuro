@@ -29,6 +29,7 @@ enum AnalyzerRegistry {
         case "huggingface": return HuggingFaceAnalyzer()
         case "workspace-storage": return WorkspaceStorageAnalyzer()
         case "claude-projects": return ClaudeProjectsAnalyzer()
+        case "codex-sessions": return CodexSessionsAnalyzer()
         case "stale-worktrees": return StaleWorktreeAnalyzer()
         default: return nil
         }

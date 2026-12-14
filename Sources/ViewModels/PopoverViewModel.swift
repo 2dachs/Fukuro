@@ -27,6 +27,11 @@ final class PopoverViewModel: ObservableObject {
     @Published private(set) var isAwaitingCleanupConfirmation = false
     @Published var aiCategoryFilter: RuleCategory?
     @Published var aiSortOrder: AISortOrder = .size
+    @Published private(set) var growthSummary: GrowthSummary?
+    @Published private(set) var unknownCaches: [UnknownCacheItem] = []
+    @Published private(set) var duplicateModelGroups: [DuplicateModelGroup] = []
+    @Published private(set) var activeAlerts: [MonitorAlert] = []
+    @Published private(set) var autoCleanupLogs: [AutoCleanupLogEntry] = []
 
     let preferences: SukimaPreferences
 
@@ -61,7 +66,14 @@ final class PopoverViewModel: ObservableObject {
     private let injectedExecutor: (any CleanupExecuting)?
     private let aiScanProvider: @Sendable (ScanOptions) -> AsyncStream<CleanupCandidate>
     private let runningSnapshotProvider: @MainActor () -> RunningSnapshot
+    private let historyStore: SizeHistoryStore
+    private let autoCleanupLogStore: AutoCleanupLogStore
+    private let notifier: any AlertNotifying
+    private let unknownCacheProvider: @Sendable (Set<String>) -> [UnknownCacheItem]
+    private let duplicateModelProvider: @Sendable () -> [DuplicateModelGroup]
+    private let backgroundMonitor = BackgroundMonitor()
     private var aiScanTask: Task<Void, Never>?
+    private var secondaryDiscoveryTask: Task<Void, Never>?
 
     init(
         trashService: any TrashRecycling = TrashService(),
@@ -70,7 +82,12 @@ final class PopoverViewModel: ObservableObject {
         runner: any ToolCommandRunning = ToolCommandRunner(),
         executor: (any CleanupExecuting)? = nil,
         aiScanProvider: (@Sendable (ScanOptions) -> AsyncStream<CleanupCandidate>)? = nil,
-        runningSnapshotProvider: @escaping @MainActor () -> RunningSnapshot = { RunningToolDetector.snapshot() }
+        runningSnapshotProvider: @escaping @MainActor () -> RunningSnapshot = { RunningToolDetector.snapshot() },
+        historyStore: SizeHistoryStore = .makeDefault(),
+        autoCleanupLogStore: AutoCleanupLogStore = .makeDefault(),
+        notifier: any AlertNotifying = LocalNotifier(),
+        unknownCacheProvider: (@Sendable (Set<String>) -> [UnknownCacheItem])? = nil,
+        duplicateModelProvider: (@Sendable () -> [DuplicateModelGroup])? = nil
     ) {
         self.trashService = trashService
         self.preferences = preferences ?? SukimaPreferences()
@@ -78,6 +95,11 @@ final class PopoverViewModel: ObservableObject {
         self.runner = runner
         self.planner = CleanupPlanner(runner: runner)
         self.runningSnapshotProvider = runningSnapshotProvider
+        self.historyStore = historyStore
+        self.autoCleanupLogStore = autoCleanupLogStore
+        self.notifier = notifier
+        self.growthSummary = historyStore.weeklyGrowth()
+        self.autoCleanupLogs = autoCleanupLogStore.allEntries
 
         let home = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL
         self.injectedExecutor = executor
@@ -86,6 +108,13 @@ final class PopoverViewModel: ObservableObject {
             return AICacheScanner(
                 home: home, rules: rules, projectRoots: options.projectRoots, staleDays: options.staleDays
             ).scan()
+        }
+        self.unknownCacheProvider = unknownCacheProvider ?? { ignored in
+            let rules = RulePackLoader.loadDefault(home: home)
+            return UnknownCacheDiscoverer(home: home, rules: rules, ignoredPaths: ignored).discover()
+        }
+        self.duplicateModelProvider = duplicateModelProvider ?? {
+            DuplicateModelAnalyzer(home: home).findDuplicates()
         }
     }
 
@@ -272,6 +301,147 @@ final class PopoverViewModel: ObservableObject {
             guard !Task.isCancelled else { return }
             aiScanState = .finished
             aiLastScanDate = Date()
+            recordHistoryAndEvaluateAlerts(for: found, notify: false)
+            startSecondaryDiscovery()
+        }
+    }
+
+    // MARK: - Phase 3: History, Alerts, Unknown Caches, Duplicates, Auto-clean
+
+    var hasWarningAlert: Bool {
+        !activeAlerts.isEmpty
+    }
+
+    func startBackgroundMonitoring() {
+        backgroundMonitor.start { [weak self] in
+            await self?.runBackgroundCheck()
+        }
+    }
+
+    func runBackgroundCheck() async {
+        guard !isCleaning, !isScanningAI else { return }
+        refreshVolumeInfo()
+
+        // Background pass intentionally skips projectRoots so it never triggers TCC prompts.
+        let options = ScanOptions(
+            disabledRuleIDs: preferences.disabledRuleIDs,
+            projectRoots: [],
+            staleDays: preferences.staleDays
+        )
+        var found: [CleanupCandidate] = []
+        for await candidate in aiScanProvider(options) {
+            found.append(candidate)
+        }
+
+        recordHistoryAndEvaluateAlerts(for: found, notify: preferences.notificationsEnabled)
+
+        if preferences.autoCleanEnabled, !preferences.autoCleanRuleIDs.isEmpty {
+            let running = runningSnapshotProvider()
+            let engine = AutoCleanupEngine(
+                planner: planner,
+                executor: makeExecutor(),
+                logStore: autoCleanupLogStore
+            )
+            let report = await engine.run(
+                candidates: found,
+                enabledRuleIDs: preferences.autoCleanRuleIDs,
+                running: running
+            )
+            if !report.results.isEmpty {
+                autoCleanupLogs = autoCleanupLogStore.allEntries
+                refreshVolumeInfo()
+                refreshLedger()
+            }
+        }
+    }
+
+    func runAutoCleanupNow() async {
+        guard !isAIInteractionLocked, preferences.autoCleanEnabled, !preferences.autoCleanRuleIDs.isEmpty else { return }
+        isCleaning = true
+        runningSnapshot = runningSnapshotProvider()
+        let engine = AutoCleanupEngine(
+            planner: planner,
+            executor: makeExecutor(),
+            logStore: autoCleanupLogStore
+        )
+        let report = await engine.run(
+            candidates: candidates,
+            enabledRuleIDs: preferences.autoCleanRuleIDs,
+            running: runningSnapshot
+        )
+        isCleaning = false
+        autoCleanupLogs = autoCleanupLogStore.allEntries
+        refreshVolumeInfo()
+        refreshLedger()
+        if !report.results.isEmpty {
+            setDeleteFeedback(report.failures.isEmpty ? .success("自動クリーン完了: \(report.summaryMessage)") : .failure(report.summaryMessage))
+            startAIScan()
+        } else {
+            setDeleteFeedback(.success("自動クリーンの対象となる項目はありませんでした"))
+        }
+    }
+
+    func approveUnknownCache(_ item: UnknownCacheItem) {
+        do {
+            let added = try RulePackLoader.appendUserRule(for: item.url, name: item.name)
+            guard added != nil else {
+                setDeleteFeedback(.failure("安全確認によりルールに追加できませんでした"))
+                return
+            }
+            unknownCaches.removeAll { $0.id == item.id }
+            setDeleteFeedback(.success("ルールに追加しました: \(item.name)"))
+            startAIScan()
+        } catch {
+            setDeleteFeedback(.failure("ルールの保存に失敗しました: \(error.localizedDescription)"))
+        }
+    }
+
+    func ignoreUnknownCache(_ item: UnknownCacheItem) {
+        preferences.ignoredUnknownCachePaths.insert(item.id)
+        unknownCaches.removeAll { $0.id == item.id }
+    }
+
+    func refreshAlerts() {
+        let evaluator = AlertEvaluator(
+            lowDiskThresholdGB: preferences.lowDiskThresholdGB,
+            dailyGrowthThresholdGB: preferences.dailyGrowthThresholdGB
+        )
+        activeAlerts = evaluator.evaluate(
+            availableDiskBytes: volumeInfo?.availableCapacity,
+            dailyAIGrowthBytes: historyStore.dailyGrowthBytes()
+        )
+    }
+
+    private func recordHistoryAndEvaluateAlerts(for found: [CleanupCandidate], notify: Bool) {
+        historyStore.record(candidates: found, availableDiskBytes: volumeInfo?.availableCapacity)
+        growthSummary = historyStore.weeklyGrowth()
+        refreshAlerts()
+
+        if notify, !activeAlerts.isEmpty {
+            let alerts = activeAlerts
+            let notifier = self.notifier
+            Task { await notifier.notify(alerts) }
+        }
+    }
+
+    private func startSecondaryDiscovery() {
+        secondaryDiscoveryTask?.cancel()
+        let ignored = preferences.ignoredUnknownCachePaths
+        let unknownProvider = self.unknownCacheProvider
+        let duplicateProvider = self.duplicateModelProvider
+
+        secondaryDiscoveryTask = Task {
+            async let discoveredUnknown = Task.detached(priority: .utility) {
+                unknownProvider(ignored)
+            }.value
+            async let discoveredDuplicates = Task.detached(priority: .utility) {
+                duplicateProvider()
+            }.value
+
+            let (unknown, duplicates) = await (discoveredUnknown, discoveredDuplicates)
+            guard !Task.isCancelled else { return }
+            unknownCaches = unknown
+            duplicateModelGroups = duplicates
         }
     }
 

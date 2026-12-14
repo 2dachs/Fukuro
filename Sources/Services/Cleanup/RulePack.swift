@@ -102,7 +102,11 @@ enum RulePackLoader {
         return (valid, rejected)
     }
 
-    static func loadDefault(home: URL, bundle: Bundle = .main) -> [CleanupRule] {
+    static func defaultUserRulesURL(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
+        home.standardizedFileURL.appendingPathComponent("Library/Application Support/Sukima/rules.json")
+    }
+
+    static func loadDefault(home: URL, bundle: Bundle = .main, userRulesURL: URL? = nil) -> [CleanupRule] {
         var builtin: [CleanupRule] = []
         if let url = bundle.url(forResource: "builtin", withExtension: "json"),
            let data = try? Data(contentsOf: url),
@@ -111,14 +115,78 @@ enum RulePackLoader {
         }
 
         var user: [CleanupRule] = []
-        let userURL = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Sukima/rules.json")
+        let userURL = userRulesURL ?? defaultUserRulesURL(home: home)
         if let data = try? Data(contentsOf: userURL), let pack = try? decode(data) {
             user = pack.rules
         }
 
         let merged = merge(builtin: builtin, user: user)
         return validated(merged, guardian: AICacheSafetyGuard(home: home)).valid
+    }
+
+    /// Promotes a discovered directory into `rules.json` as a user-managed caution rule.
+    @discardableResult
+    static func appendUserRule(
+        for url: URL,
+        name: String,
+        home: URL = FileManager.default.homeDirectoryForCurrentUser,
+        userRulesURL: URL? = nil
+    ) throws -> CleanupRule? {
+        let standardizedHome = home.standardizedFileURL
+        let standardizedURL = url.standardizedFileURL
+        let guardian = AICacheSafetyGuard(home: standardizedHome)
+        guard guardian.isValidTarget(standardizedURL) else { return nil }
+
+        let relativePath: String
+        if standardizedURL.path.hasPrefix(standardizedHome.path + "/") {
+            relativePath = "~/" + String(standardizedURL.path.dropFirst(standardizedHome.path.count + 1))
+        } else {
+            relativePath = standardizedURL.path
+        }
+
+        let slug = name.lowercased()
+            .map { $0.isLetter || $0.isNumber ? $0 : "-" }
+            .reduce(into: "") { acc, ch in
+                if ch == "-", acc.last == "-" { return }
+                acc.append(ch)
+            }
+            .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        let ruleID = "user.\(slug.isEmpty ? "cache" : slug)"
+
+        let targetURL = userRulesURL ?? defaultUserRulesURL(home: standardizedHome)
+        var existingRules: [CleanupRule] = []
+        if let data = try? Data(contentsOf: targetURL), let pack = try? decode(data) {
+            existingRules = pack.rules
+        }
+
+        if existingRules.contains(where: { $0.paths.contains(relativePath) || $0.id == ruleID }) {
+            return existingRules.first(where: { $0.paths.contains(relativePath) || $0.id == ruleID })
+        }
+
+        let newRule = CleanupRule(
+            id: ruleID,
+            tool: name,
+            title: nil,
+            detail: "未分類から追加したキャッシュ",
+            category: .devRuntime,
+            paths: [relativePath],
+            tier: .caution,
+            granularity: .directory,
+            methods: [RuleMethodDefinition(command: nil, binaryCandidates: nil, trash: true)],
+            process: nil,
+            disabled: nil,
+            verified: nil,
+            analyzer: nil
+        )
+        existingRules.append(newRule)
+
+        let dir = targetURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(RulePack(schemaVersion: supportedSchemaVersion, rules: existingRules))
+        try data.write(to: targetURL, options: .atomic)
+        return newRule
     }
 
     static func expandedURLs(for rule: CleanupRule, home: URL) -> [URL] {

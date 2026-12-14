@@ -187,7 +187,7 @@
         "~/.codex/sessions"
       ],
       "tier": "caution",
-      "granularity": "directory",
+      "granularity": "analyzer",
       "methods": [
         {
           "trash": true
@@ -199,7 +199,8 @@
         "names": [
           "codex"
         ]
-      }
+      },
+      "analyzer": "codex-sessions"
     },
     {
       "id": "t3code.cache",

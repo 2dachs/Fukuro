@@ -1,0 +1,88 @@
+import Foundation
+
+/// `~/.codex/sessions/YYYY/MM/DD/*.jsonl`:
+/// Groups sessions by recorded `cwd`. Sessions whose project under `$HOME` no longer exists
+/// are promoted to `.safe` / `.orphanData`; active sessions remain grouped as `.caution`.
+struct CodexSessionsAnalyzer: CandidateAnalyzer {
+    func analyze(rule: CleanupRule, root: URL, context: AnalyzerContext) -> [CleanupCandidate] {
+        let fm = FileManager.default
+        guard let enumerator = fm.enumerator(
+            at: root,
+            includingPropertiesForKeys: [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileAllocatedSizeKey, .contentModificationDateKey],
+            options: [],
+            errorHandler: { _, _ in true }
+        ) else { return [] }
+
+        struct SessionFile {
+            let url: URL
+            let bytes: Int64
+            let modified: Date?
+        }
+
+        var orphanByCwd: [String: [SessionFile]] = [:]
+        var activeFiles: [SessionFile] = []
+
+        for case let fileURL as URL in enumerator {
+            guard fileURL.pathExtension == "jsonl" else { continue }
+            guard let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileAllocatedSizeKey, .contentModificationDateKey]),
+                  values.isRegularFile == true else { continue }
+            let bytes = Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0)
+            guard bytes > 0 else { continue }
+
+            let entry = SessionFile(
+                url: fileURL.standardizedFileURL,
+                bytes: bytes,
+                modified: values.contentModificationDate
+            )
+
+            if let data = AnalyzerSupport.readPrefix(of: fileURL, bytes: 64 * 1024),
+               let cwd = AnalyzerSupport.cwds(in: data).first,
+               AnalyzerSupport.isMissingUnderHome(cwd, home: context.home) {
+                orphanByCwd[cwd, default: []].append(entry)
+            } else {
+                activeFiles.append(entry)
+            }
+        }
+
+        var results: [CleanupCandidate] = []
+
+        for (cwd, files) in orphanByCwd {
+            let totalBytes = files.reduce(Int64(0)) { $0 + $1.bytes }
+            guard totalBytes > 0 else { continue }
+            let name = URL(fileURLWithPath: cwd).lastPathComponent
+            let latest = files.compactMap(\.modified).max()
+
+            results.append(AnalyzerSupport.candidate(
+                rule: rule,
+                key: "orphan:" + cwd,
+                title: "\(name)（削除済みのプロジェクト）",
+                detail: "元のプロジェクト \(cwd) は存在しません（\(files.count) 件のセッション）",
+                tier: .safe,
+                urls: files.map(\.url),
+                bytes: totalBytes,
+                lastUsed: latest,
+                methods: [.trash],
+                reason: .orphanData
+            ))
+        }
+
+        let activeBytes = activeFiles.reduce(Int64(0)) { $0 + $1.bytes }
+        if activeBytes > 0 {
+            let latest = activeFiles.compactMap(\.modified).max()
+            results.append(AnalyzerSupport.candidate(
+                rule: rule,
+                key: "active:" + root.path,
+                title: "会話の記録（\(activeFiles.count) 件）",
+                detail: rule.detail ?? "会話の記録",
+                tier: rule.tier,
+                urls: activeFiles.map(\.url),
+                bytes: activeBytes,
+                lastUsed: latest,
+                methods: [.trash],
+                reason: .cache
+            ))
+        }
+
+        return results.sorted { $0.reclaimableBytes > $1.reclaimableBytes }
+    }
+}
