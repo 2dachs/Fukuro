@@ -34,6 +34,7 @@ final class PopoverViewModel: ObservableObject {
     @Published private(set) var autoCleanupLogs: [AutoCleanupLogEntry] = []
 
     let preferences: SukimaPreferences
+    let commandIMESwitcher = CommandIMESwitcher()
 
     var onDeleteRequested: ((FileItem) -> Void)?
     var onCleanupRequested: (([CleanupPlanItem], _ preselectAll: Bool) -> Void)?
@@ -232,6 +233,23 @@ final class PopoverViewModel: ObservableObject {
 
     func refreshLaunchAtLoginStatus() {
         launchAtLoginStatus = launchAtLogin.status
+    }
+
+    func startCommandIMESwitcherIfEnabled() {
+        commandIMESwitcher.setEnabled(preferences.commandIMEEnabled, promptIfNeeded: false)
+    }
+
+    func setCommandIMEEnabled(_ enabled: Bool) {
+        preferences.commandIMEEnabled = enabled
+        commandIMESwitcher.setEnabled(enabled, promptIfNeeded: enabled)
+    }
+
+    func refreshCommandIMEAccessibilityStatus() {
+        commandIMESwitcher.refreshAccessibilityStatus()
+    }
+
+    func openAccessibilitySettings() {
+        commandIMESwitcher.openAccessibilitySettings()
     }
 
     func startScan() {

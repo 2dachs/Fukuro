@@ -5,6 +5,7 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject var viewModel: PopoverViewModel
     @ObservedObject var preferences: SukimaPreferences
+    @ObservedObject var commandIMESwitcher: CommandIMESwitcher
 
     @State private var suggestions: [ProjectRootSuggestion] = []
     @State private var isLoadingSuggestions = true
@@ -13,6 +14,7 @@ struct SettingsView: View {
     var body: some View {
         Form {
             generalSection
+            japaneseInputSection
             notificationsSection
             autoCleanSection
             trashSection
@@ -23,7 +25,11 @@ struct SettingsView: View {
         .frame(width: 540, height: 660)
         .onAppear {
             viewModel.refreshLaunchAtLoginStatus()
+            viewModel.refreshCommandIMEAccessibilityStatus()
             loadRules()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            viewModel.refreshCommandIMEAccessibilityStatus()
         }
         .task { await loadSuggestions() }
     }
@@ -53,6 +59,96 @@ struct SettingsView: View {
             Picker("モデルを「更新なし」とみなす日数", selection: $preferences.staleDays) {
                 ForEach(SukimaPreferences.staleDayOptions, id: \.self) { Text("\($0) 日").tag($0) }
             }
+        }
+    }
+
+    private var japaneseInputSection: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .center) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("日本語入力")
+                            .font(.headline)
+                        Text("Command キーで入力モードを切り替える")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Toggle(
+                        "日本語入力",
+                        isOn: Binding(
+                            get: { preferences.commandIMEEnabled },
+                            set: { viewModel.setCommandIMEEnabled($0) }
+                        )
+                    )
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    commandMappingRow(sideLabel: "左", destinationLabel: "英語")
+                    commandMappingRow(sideLabel: "右", destinationLabel: "日本語")
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color(nsColor: .controlBackgroundColor).opacity(0.6))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 0.5)
+                )
+
+                Text("⌘を単押しする以外の動作は通常通りです。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                if preferences.commandIMEEnabled && !commandIMESwitcher.isAccessibilityGranted {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.orange)
+                        Text("キー監視にはシステム設定の「アクセシビリティ」許可が必要です")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("設定を開く", action: viewModel.openAccessibilitySettings)
+                            .controlSize(.small)
+                    }
+                    .padding(.top, 2)
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    private func commandMappingRow(sideLabel: String, destinationLabel: String) -> some View {
+        HStack(spacing: 12) {
+            Text(sideLabel)
+                .font(.subheadline.weight(.medium))
+                .frame(width: 22, alignment: .leading)
+
+            VStack(spacing: 1) {
+                Text("⌘")
+                    .font(.system(size: 12, weight: .medium))
+                Text("command")
+                    .font(.system(size: 9, weight: .medium))
+            }
+            .foregroundStyle(.primary)
+            .frame(width: 54, height: 34)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color(nsColor: .windowBackgroundColor))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.75)
+            )
+
+            Text("単押し → \(destinationLabel)")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
         }
     }
 

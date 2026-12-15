@@ -75,6 +75,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
 
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
             viewModel.startBackgroundMonitoring()
+            viewModel.startCommandIMESwitcherIfEnabled()
         }
     }
 
@@ -307,7 +308,11 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         }
 
         let controller = NSHostingController(
-            rootView: SettingsView(viewModel: viewModel, preferences: viewModel.preferences)
+            rootView: SettingsView(
+                viewModel: viewModel,
+                preferences: viewModel.preferences,
+                commandIMESwitcher: viewModel.commandIMESwitcher
+            )
         )
         let window = NSWindow(contentViewController: controller)
         window.styleMask = [.titled, .closable]

@@ -13,6 +13,7 @@ final class SukimaPreferences: ObservableObject {
         static let autoCleanEnabled = "autoCleanEnabled"
         static let autoCleanRuleIDs = "autoCleanRuleIDs"
         static let ignoredUnknownCachePaths = "ignoredUnknownCachePaths"
+        static let commandIMEEnabled = "commandIMEEnabled"
     }
 
     static let staleDayOptions = [30, 60, 90]
@@ -70,6 +71,11 @@ final class SukimaPreferences: ObservableObject {
         didSet { defaults.set(Array(ignoredUnknownCachePaths).sorted(), forKey: Key.ignoredUnknownCachePaths) }
     }
 
+    /// 既定はオフ。オンのとき、左 Command 単押しで英語・右 Command 単押しで日本語へ切り替える。
+    @Published var commandIMEEnabled: Bool {
+        didSet { defaults.set(commandIMEEnabled, forKey: Key.commandIMEEnabled) }
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         self.allowPurgingSukimaTrash = defaults.bool(forKey: Key.allowPurging)
@@ -95,6 +101,7 @@ final class SukimaPreferences: ObservableObject {
         self.autoCleanEnabled = defaults.bool(forKey: Key.autoCleanEnabled)
         self.autoCleanRuleIDs = Set(defaults.stringArray(forKey: Key.autoCleanRuleIDs) ?? [])
         self.ignoredUnknownCachePaths = Set(defaults.stringArray(forKey: Key.ignoredUnknownCachePaths) ?? [])
+        self.commandIMEEnabled = defaults.bool(forKey: Key.commandIMEEnabled)
     }
 
     var projectRootURLs: [URL] {
