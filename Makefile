@@ -7,13 +7,23 @@ APP := $(BUILD_DIR)/Build/Products/Release/Sukima.app
 # Ad-hoc signatures change on every build and silently invalidate the Accessibility grant.
 SIGN_IDENTITY ?= $(shell security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development|Developer ID Application/ {print $$2; exit}')
 
-.PHONY: gen build run install clean test
+.PHONY: gen build sign run install clean test
 
 gen:
 	$(XCODEGEN) generate
 
 build: gen
 	xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration Release -derivedDataPath $(BUILD_DIR) build
+	@$(MAKE) --no-print-directory sign APP_PATH="$(APP)"
+
+# Re-sign with a stable identity (if available) so the Accessibility grant survives rebuilds
+# and is shared by every copy of the app (build/ and /Applications).
+sign:
+	@if [ -n "$(SIGN_IDENTITY)" ]; then \
+		codesign --force --sign "$(SIGN_IDENTITY)" --preserve-metadata=entitlements "$(APP_PATH)"; \
+	else \
+		echo "warning: no stable signing identity; Accessibility permission must be re-granted after each build"; \
+	fi
 
 test: gen
 	xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration Debug -derivedDataPath $(BUILD_DIR) test
@@ -24,11 +34,6 @@ run: build
 install: build
 	rm -rf /Applications/Sukima.app
 	cp -R "$(APP)" /Applications/
-	@if [ -n "$(SIGN_IDENTITY)" ]; then \
-		codesign --force --sign "$(SIGN_IDENTITY)" --preserve-metadata=entitlements /Applications/Sukima.app; \
-	else \
-		echo "warning: no stable signing identity; Accessibility permission must be re-granted after each install"; \
-	fi
 
 clean:
 	rm -rf $(BUILD_DIR) $(PROJECT)
