@@ -1,5 +1,29 @@
 import Foundation
 
+enum BackgroundScanSchedule: String, CaseIterable, Identifiable, Sendable {
+    case off
+    case daily
+    case weekly
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .off: return "オフ"
+        case .daily: return "毎日"
+        case .weekly: return "毎週"
+        }
+    }
+
+    var intervalSeconds: TimeInterval? {
+        switch self {
+        case .off: return nil
+        case .daily: return 24 * 3600
+        case .weekly: return 7 * 24 * 3600
+        }
+    }
+}
+
 @MainActor
 final class SukimaPreferences: ObservableObject {
     private enum Key {
@@ -7,8 +31,7 @@ final class SukimaPreferences: ObservableObject {
         static let staleDays = "staleDays"
         static let projectRoots = "projectRoots"
         static let disabledRuleIDs = "disabledRuleIDs"
-        static let lowDiskThresholdGB = "lowDiskThresholdGB"
-        static let dailyGrowthThresholdGB = "dailyGrowthThresholdGB"
+        static let backgroundScanSchedule = "backgroundScanSchedule"
         static let notificationsEnabled = "notificationsEnabled"
         static let autoCleanEnabled = "autoCleanEnabled"
         static let autoCleanRuleIDs = "autoCleanRuleIDs"
@@ -16,8 +39,6 @@ final class SukimaPreferences: ObservableObject {
     }
 
     static let staleDayOptions = [30, 60, 90]
-    static let lowDiskThresholdOptions = [10, 15, 20, 30, 50]
-    static let dailyGrowthThresholdOptions = [3, 5, 10, 20]
 
     private let defaults: UserDefaults
 
@@ -40,17 +61,12 @@ final class SukimaPreferences: ObservableObject {
         didSet { defaults.set(Array(disabledRuleIDs).sorted(), forKey: Key.disabledRuleIDs) }
     }
 
-    /// 空き容量がこの値を下回ると警告する（GB）。
-    @Published var lowDiskThresholdGB: Int {
-        didSet { defaults.set(lowDiskThresholdGB, forKey: Key.lowDiskThresholdGB) }
+    /// 定期 AI キャッシュスキャンの間隔（既定は毎日）。
+    @Published var backgroundScanSchedule: BackgroundScanSchedule {
+        didSet { defaults.set(backgroundScanSchedule.rawValue, forKey: Key.backgroundScanSchedule) }
     }
 
-    /// AI キャッシュが 1 日でこの値以上増えると警告する（GB）。
-    @Published var dailyGrowthThresholdGB: Int {
-        didSet { defaults.set(dailyGrowthThresholdGB, forKey: Key.dailyGrowthThresholdGB) }
-    }
-
-    /// 警告時のローカル通知を許可するかどうか。
+    /// 警告時のローカル通知を許可するかどうか（既定はオフ）。
     @Published var notificationsEnabled: Bool {
         didSet { defaults.set(notificationsEnabled, forKey: Key.notificationsEnabled) }
     }
@@ -80,14 +96,14 @@ final class SukimaPreferences: ObservableObject {
         self.projectRoots = defaults.stringArray(forKey: Key.projectRoots) ?? []
         self.disabledRuleIDs = Set(defaults.stringArray(forKey: Key.disabledRuleIDs) ?? [])
 
-        let storedLowDisk = defaults.integer(forKey: Key.lowDiskThresholdGB)
-        self.lowDiskThresholdGB = Self.lowDiskThresholdOptions.contains(storedLowDisk) ? storedLowDisk : 15
-
-        let storedGrowth = defaults.integer(forKey: Key.dailyGrowthThresholdGB)
-        self.dailyGrowthThresholdGB = Self.dailyGrowthThresholdOptions.contains(storedGrowth) ? storedGrowth : 5
+        if let rawSchedule = defaults.string(forKey: Key.backgroundScanSchedule),
+           let parsed = BackgroundScanSchedule(rawValue: rawSchedule) {
+            self.backgroundScanSchedule = parsed
+        } else {
+            self.backgroundScanSchedule = .daily
+        }
 
         self.notificationsEnabled = defaults.bool(forKey: Key.notificationsEnabled)
-
         self.autoCleanEnabled = defaults.bool(forKey: Key.autoCleanEnabled)
         self.autoCleanRuleIDs = Set(defaults.stringArray(forKey: Key.autoCleanRuleIDs) ?? [])
         self.ignoredUnknownCachePaths = Set(defaults.stringArray(forKey: Key.ignoredUnknownCachePaths) ?? [])

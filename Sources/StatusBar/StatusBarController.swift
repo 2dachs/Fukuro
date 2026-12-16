@@ -73,6 +73,10 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
                 self?.updateStatusItemAppearance(alerts: alerts)
             }
 
+        viewModel.setNotificationClickHandler { [weak self] in
+            self?.openAICacheFromNotification()
+        }
+
         if ProcessInfo.processInfo.environment["SUKIMA_BENCHMARK"] == "1" {
             runMemoryBenchmark()
         } else if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
@@ -148,6 +152,15 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         }
 
         showPopover()
+    }
+
+    private func openAICacheFromNotification() {
+        viewModel.selectedTab = .aiCache
+        if !popover.isShown {
+            showPopover()
+        } else {
+            hostingController.configurePopoverWindow()
+        }
     }
 
     private func showPopover(refreshOnAppear: Bool = true) {
