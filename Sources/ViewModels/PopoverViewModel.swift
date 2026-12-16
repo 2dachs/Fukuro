@@ -612,6 +612,15 @@ final class PopoverViewModel: ObservableObject {
         NSApp.terminate(nil)
     }
 
+    func waitForAIScanAndDiscovery() async {
+        await aiScanTask?.value
+        await secondaryDiscoveryTask?.value
+    }
+
+    func waitForHomeScan() async {
+        await scanTask?.value
+    }
+
     private func apply(_ update: ScanUpdate) {
         allTopFolders = update.topFolders
         allTopFiles = update.topFiles

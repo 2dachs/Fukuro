@@ -6,9 +6,13 @@ import Foundation
 struct CodexSessionsAnalyzer: CandidateAnalyzer {
     func analyze(rule: CleanupRule, root: URL, context: AnalyzerContext) -> [CleanupCandidate] {
         let fm = FileManager.default
+        let keys: [URLResourceKey] = [
+            .isRegularFileKey, .totalFileAllocatedSizeKey, .fileAllocatedSizeKey, .contentModificationDateKey,
+        ]
+        let keySet = Set(keys)
         guard let enumerator = fm.enumerator(
             at: root,
-            includingPropertiesForKeys: [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileAllocatedSizeKey, .contentModificationDateKey],
+            includingPropertiesForKeys: keys,
             options: [],
             errorHandler: { _, _ in true }
         ) else { return [] }
@@ -22,26 +26,33 @@ struct CodexSessionsAnalyzer: CandidateAnalyzer {
         var orphanByCwd: [String: [SessionFile]] = [:]
         var activeFiles: [SessionFile] = []
 
-        for case let fileURL as URL in enumerator {
-            guard fileURL.pathExtension == "jsonl" else { continue }
-            guard let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileAllocatedSizeKey, .contentModificationDateKey]),
-                  values.isRegularFile == true else { continue }
-            let bytes = Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0)
-            guard bytes > 0 else { continue }
+        while true {
+            let finished: Bool = autoreleasepool {
+                for _ in 0..<64 {
+                    guard let next = enumerator.nextObject() else { return true }
+                    guard let fileURL = next as? URL, fileURL.pathExtension == "jsonl" else { continue }
+                    guard let values = try? fileURL.resourceValues(forKeys: keySet),
+                          values.isRegularFile == true else { continue }
+                    let bytes = Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0)
+                    guard bytes > 0 else { continue }
 
-            let entry = SessionFile(
-                url: fileURL.standardizedFileURL,
-                bytes: bytes,
-                modified: values.contentModificationDate
-            )
+                    let entry = SessionFile(
+                        url: fileURL.standardizedFileURL,
+                        bytes: bytes,
+                        modified: values.contentModificationDate
+                    )
 
-            if let data = AnalyzerSupport.readPrefix(of: fileURL, bytes: 64 * 1024),
-               let cwd = AnalyzerSupport.cwds(in: data).first,
-               AnalyzerSupport.isMissingUnderHome(cwd, home: context.home) {
-                orphanByCwd[cwd, default: []].append(entry)
-            } else {
-                activeFiles.append(entry)
+                    if let data = AnalyzerSupport.readPrefix(of: fileURL, bytes: 64 * 1024),
+                       let cwd = AnalyzerSupport.cwds(in: data).first,
+                       AnalyzerSupport.isMissingUnderHome(cwd, home: context.home) {
+                        orphanByCwd[cwd, default: []].append(entry)
+                    } else {
+                        activeFiles.append(entry)
+                    }
+                }
+                return false
             }
+            if finished { break }
         }
 
         var results: [CleanupCandidate] = []

@@ -33,12 +33,27 @@ struct WorkspaceStorageAnalyzer: CandidateAnalyzer {
 }
 
 /// `~/.claude/projects/<encoded cwd>`: shown as 履歴注意, upgraded to 安全 when the original project is gone.
+/// `memory/` is always excluded so Claude Code's persistent memory is never trashed.
 struct ClaudeProjectsAnalyzer: CandidateAnalyzer {
     func analyze(rule: CleanupRule, root: URL, context: AnalyzerContext) -> [CleanupCandidate] {
         AnalyzerSupport.children(of: root).compactMap { project in
             guard AnalyzerSupport.isDirectory(project) else { return nil }
-            let measurement = DirectoryMeasurer.measure(project)
-            guard measurement.bytes > 0 else { return nil }
+            let targets = AnalyzerSupport.children(of: project)
+                .filter { $0.lastPathComponent != "memory" }
+                .map(\.standardizedFileURL)
+            guard !targets.isEmpty else { return nil }
+
+            var totalBytes: Int64 = 0
+            var latestModified: Date?
+            for target in targets {
+                let measurement = DirectoryMeasurer.measure(target)
+                totalBytes += measurement.bytes
+                if let modified = measurement.lastModified,
+                   latestModified.map({ modified > $0 }) ?? true {
+                    latestModified = modified
+                }
+            }
+            guard totalBytes > 0 else { return nil }
 
             let projectPath = Self.projectPath(for: project)
             let isOrphan = projectPath.map { AnalyzerSupport.isMissingUnderHome($0, home: context.home) } ?? false
@@ -50,9 +65,9 @@ struct ClaudeProjectsAnalyzer: CandidateAnalyzer {
                 title: isOrphan ? "\(name)（削除済みのプロジェクト）" : name,
                 detail: isOrphan ? "元のプロジェクト \(projectPath ?? "") は存在しません" : (rule.detail ?? ""),
                 tier: isOrphan ? .safe : rule.tier,
-                urls: [project.standardizedFileURL],
-                bytes: measurement.bytes,
-                lastUsed: measurement.lastModified,
+                urls: targets,
+                bytes: totalBytes,
+                lastUsed: latestModified,
                 methods: [.trash],
                 reason: isOrphan ? .orphanData : .cache
             )

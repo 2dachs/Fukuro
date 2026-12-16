@@ -12,10 +12,11 @@ enum DirectoryMeasurer {
         let keys: [URLResourceKey] = [
             .isRegularFileKey, .totalFileAllocatedSizeKey, .fileAllocatedSizeKey, .contentModificationDateKey,
         ]
+        let keySet = Set(keys)
         var result = DirectoryMeasurement(bytes: 0, fileCount: 0, lastModified: nil)
 
         func add(_ fileURL: URL) {
-            guard let values = try? fileURL.resourceValues(forKeys: Set(keys)),
+            guard let values = try? fileURL.resourceValues(forKeys: keySet),
                   values.isRegularFile == true else { return }
             result.bytes += Int64(values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? 0)
             result.fileCount += 1
@@ -39,8 +40,17 @@ enum DirectoryMeasurer {
             errorHandler: { _, _ in true }
         ) else { return result }
 
-        for case let fileURL as URL in enumerator {
-            add(fileURL)
+        while true {
+            let finished: Bool = autoreleasepool {
+                for _ in 0..<256 {
+                    guard let next = enumerator.nextObject() else { return true }
+                    if let fileURL = next as? URL {
+                        add(fileURL)
+                    }
+                }
+                return false
+            }
+            if finished { break }
         }
         return result
     }

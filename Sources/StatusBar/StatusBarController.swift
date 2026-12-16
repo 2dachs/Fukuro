@@ -73,8 +73,53 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
                 self?.updateStatusItemAppearance(alerts: alerts)
             }
 
-        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+        if ProcessInfo.processInfo.environment["SUKIMA_BENCHMARK"] == "1" {
+            runMemoryBenchmark()
+        } else if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
             viewModel.startBackgroundMonitoring()
+        }
+    }
+
+    private func runMemoryBenchmark() {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            func checkpoint(_ name: String) async {
+                print("BENCHMARK_PHASE:\(name)")
+                fflush(stdout)
+                // Give the external harness time to run `footprint -p <pid>`.
+                try? await Task.sleep(for: .seconds(3))
+            }
+
+            try? await Task.sleep(for: .seconds(1))
+            await checkpoint("launch")
+
+            let aiStart = ContinuousClock.now
+            self.viewModel.startAIScan()
+            await self.viewModel.waitForAIScanAndDiscovery()
+            let aiElapsed = aiStart.duration(to: .now)
+            print("BENCHMARK_INFO:ai_scan_seconds=\(String(format: "%.2f", Double(aiElapsed.components.seconds) + Double(aiElapsed.components.attoseconds) / 1e18))")
+            fflush(stdout)
+            await checkpoint("ai_scan")
+
+            if ProcessInfo.processInfo.environment["SUKIMA_BENCHMARK_SKIP_HOME"] != "1" {
+                let homeStart = ContinuousClock.now
+                self.viewModel.startScan()
+                await self.viewModel.waitForHomeScan()
+                let homeElapsed = homeStart.duration(to: .now)
+                print("BENCHMARK_INFO:home_scan_seconds=\(String(format: "%.2f", Double(homeElapsed.components.seconds) + Double(homeElapsed.components.attoseconds) / 1e18)) scanned=\(self.viewModel.scannedItemCount) skipped=\(self.viewModel.skippedItemCount) state=\(self.viewModel.scanState)")
+                fflush(stdout)
+                await checkpoint("home_scan")
+            }
+
+            self.showPopover(refreshOnAppear: false)
+            try? await Task.sleep(for: .seconds(1))
+            await checkpoint("popover")
+
+            self.closePopover()
+            try? await Task.sleep(for: .seconds(5))
+            await checkpoint("idle")
+
+            NSApp.terminate(nil)
         }
     }
 

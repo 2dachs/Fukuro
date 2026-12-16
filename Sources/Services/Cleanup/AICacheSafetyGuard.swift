@@ -31,13 +31,18 @@ struct AICacheSafetyGuard: Sendable {
     /// Whether `url` is acceptable as a rule root (or a child of one) at all.
     func isValidTarget(_ url: URL) -> Bool {
         let standardized = url.standardizedFileURL
-        guard isStrictlyInsideHome(standardized), !protectedRoots.contains(standardized.path) else {
+        guard isStrictlyInsideHome(standardized),
+              !protectedRoots.contains(standardized.path),
+              !isClaudeProjectMemory(standardized, under: home) else {
             return false
         }
 
         let resolved = standardized.resolvingSymlinksInPath().standardizedFileURL
         let resolvedHome = home.resolvingSymlinksInPath().standardizedFileURL
-        guard resolved.path.hasPrefix(resolvedHome.path + "/") else { return false }
+        guard resolved.path.hasPrefix(resolvedHome.path + "/"),
+              !isClaudeProjectMemory(resolved, under: resolvedHome) else {
+            return false
+        }
         let resolvedProtected = protectedRoots.contains { protected in
             URL(fileURLWithPath: protected).resolvingSymlinksInPath().standardizedFileURL.path == resolved.path
         }
@@ -55,5 +60,13 @@ struct AICacheSafetyGuard: Sendable {
 
     private func isStrictlyInsideHome(_ url: URL) -> Bool {
         url.path.hasPrefix(home.path + "/")
+    }
+
+    /// Claude Code's `~/.claude/projects/<project>/memory` is never eligible for cleanup.
+    private func isClaudeProjectMemory(_ url: URL, under baseHome: URL) -> Bool {
+        let projectsRoot = baseHome.appendingPathComponent(".claude/projects").standardizedFileURL.path + "/"
+        guard url.path.hasPrefix(projectsRoot) else { return false }
+        let components = url.path.dropFirst(projectsRoot.count).split(separator: "/")
+        return components.count >= 2 && components[1] == "memory"
     }
 }

@@ -13,6 +13,16 @@ final class LocalNotifier: AlertNotifying {
         Bundle.main.bundleURL.pathExtension == "app" && Bundle.main.bundleIdentifier != nil
     }
 
+    /// Requests notification authorization only when the user explicitly opts in from Settings.
+    static func requestAuthorizationIfNeeded() async {
+        guard canUseUserNotifications else { return }
+        let center = UNUserNotificationCenter.current()
+        let settings = await center.notificationSettings()
+        if settings.authorizationStatus == .notDetermined {
+            _ = try? await center.requestAuthorization(options: [.alert, .sound])
+        }
+    }
+
     func notify(_ alerts: [MonitorAlert]) async {
         guard Self.canUseUserNotifications else { return }
         let deliverable = cooldown.filterNotifiable(alerts)
@@ -20,12 +30,7 @@ final class LocalNotifier: AlertNotifying {
 
         let center = UNUserNotificationCenter.current()
         let settings = await center.notificationSettings()
-        if settings.authorizationStatus == .notDetermined {
-            _ = try? await center.requestAuthorization(options: [.alert, .sound])
-        }
-
-        let updated = await center.notificationSettings()
-        guard updated.authorizationStatus == .authorized || updated.authorizationStatus == .provisional else {
+        guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else {
             return
         }
 
