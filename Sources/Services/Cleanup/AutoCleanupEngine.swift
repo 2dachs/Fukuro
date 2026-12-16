@@ -189,7 +189,11 @@ struct AutoCleanupEngine: Sendable {
         guard !enabledRuleIDs.isEmpty else { return CleanupReport(results: []) }
 
         let eligible = candidates.filter {
-            $0.tier == .safe && enabledRuleIDs.contains($0.ruleID)
+            $0.tier == .safe
+                && !$0.methods.isEmpty
+                && $0.reason != .devArtifact
+                && $0.reason != .staleWorktree
+                && enabledRuleIDs.contains($0.ruleID)
         }
         guard !eligible.isEmpty else { return CleanupReport(results: []) }
 

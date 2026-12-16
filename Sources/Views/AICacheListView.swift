@@ -268,14 +268,25 @@ private struct AICacheRow: View {
                     .foregroundStyle(isHovered ? .primary : .secondary)
                     .monospacedDigit()
 
-                AppKitActionButton(
-                    title: "整理",
-                    isEnabled: !isLocked,
-                    isDestructive: isHovered,
-                    accessibilityLabel: "\(candidate.toolName) \(candidate.title)を整理",
-                    action: onClean
-                )
-                .frame(width: 52, height: 24)
+                if candidate.methods.isEmpty {
+                    AppKitActionButton(
+                        title: "Finder",
+                        isEnabled: true,
+                        isDestructive: false,
+                        accessibilityLabel: "\(candidate.toolName) \(candidate.title)を Finder で表示",
+                        action: onReveal
+                    )
+                    .frame(width: 58, height: 24)
+                } else {
+                    AppKitActionButton(
+                        title: "整理",
+                        isEnabled: !isLocked,
+                        isDestructive: isHovered,
+                        accessibilityLabel: "\(candidate.toolName) \(candidate.title)を整理",
+                        action: onClean
+                    )
+                    .frame(width: 52, height: 24)
+                }
             }
             .padding(.vertical, 4)
             .padding(.horizontal, 6)

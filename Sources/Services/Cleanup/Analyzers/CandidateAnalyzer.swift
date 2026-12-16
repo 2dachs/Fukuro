@@ -66,24 +66,86 @@ protocol GitInspecting: Sendable {
     func isClean(at url: URL) -> Bool
     func isOnBranch(at url: URL) -> Bool
     func mainRepository(ofWorktree url: URL) -> URL?
+    func hasTrackedFiles(in relativePath: String, at repoURL: URL) -> Bool
 }
 
-struct GitInspector: GitInspecting {
+extension GitInspecting {
+    func hasTrackedFiles(in relativePath: String, at repoURL: URL) -> Bool { false }
+}
+
+final class GitInspector: GitInspecting, @unchecked Sendable {
+    private let timeoutSeconds: TimeInterval
+    private let lock = NSLock()
+    private var cleanCache: [String: Bool] = [:]
+    private var branchCache: [String: Bool] = [:]
+    private var unpushedCache: [String: UnpushedState] = [:]
+    private var trackedCache: [String: Bool] = [:]
+
+    init(timeoutSeconds: TimeInterval = 5.0) {
+        self.timeoutSeconds = max(0.5, timeoutSeconds)
+    }
+
+    func clearCache() {
+        lock.withLock {
+            cleanCache.removeAll()
+            branchCache.removeAll()
+            unpushedCache.removeAll()
+            trackedCache.removeAll()
+        }
+    }
+
     func isClean(at url: URL) -> Bool {
-        guard let result = run(["-C", url.path, "status", "--porcelain"]) else { return false }
-        return result.status == 0 && result.output.isEmpty
+        let key = url.standardizedFileURL.path
+        if let cached = lock.withLock({ cleanCache[key] }) { return cached }
+        let value: Bool
+        if let result = run(["-C", key, "status", "--porcelain"]) {
+            value = result.status == 0 && result.output.isEmpty
+        } else {
+            value = false
+        }
+        lock.withLock { cleanCache[key] = value }
+        return value
     }
 
     func unpushedState(at url: URL) -> UnpushedState {
-        guard let upstream = run(["-C", url.path, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]),
-              upstream.status == 0 else { return .noUpstream }
-        guard let count = run(["-C", url.path, "rev-list", "--count", "@{upstream}..HEAD"]),
-              count.status == 0, let value = Int(count.output) else { return .unknown }
-        return .commits(value)
+        let key = url.standardizedFileURL.path
+        if let cached = lock.withLock({ unpushedCache[key] }) { return cached }
+        let value: UnpushedState
+        if let upstream = run(["-C", key, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]),
+           upstream.status == 0 {
+            if let count = run(["-C", key, "rev-list", "--count", "@{upstream}..HEAD"]),
+               count.status == 0, let parsed = Int(count.output) {
+                value = .commits(parsed)
+            } else {
+                value = .unknown
+            }
+        } else {
+            value = .noUpstream
+        }
+        lock.withLock { unpushedCache[key] = value }
+        return value
     }
 
     func isOnBranch(at url: URL) -> Bool {
-        run(["-C", url.path, "symbolic-ref", "-q", "HEAD"])?.status == 0
+        let key = url.standardizedFileURL.path
+        if let cached = lock.withLock({ branchCache[key] }) { return cached }
+        let value = run(["-C", key, "symbolic-ref", "-q", "HEAD"])?.status == 0
+        lock.withLock { branchCache[key] = value }
+        return value
+    }
+
+    func hasTrackedFiles(in relativePath: String, at repoURL: URL) -> Bool {
+        let repoPath = repoURL.standardizedFileURL.path
+        let cacheKey = repoPath + "|" + relativePath
+        if let cached = lock.withLock({ trackedCache[cacheKey] }) { return cached }
+        let value: Bool
+        if let result = run(["-C", repoPath, "ls-files", "--", relativePath]), result.status == 0 {
+            value = !result.output.isEmpty
+        } else {
+            value = false
+        }
+        lock.withLock { trackedCache[cacheKey] = value }
+        return value
     }
 
     /// A worktree's `.git` is a file: `gitdir: <main>/.git/worktrees/<name>`.
@@ -113,10 +175,28 @@ struct GitInspector: GitInspecting {
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
         process.standardInput = FileHandle.nullDevice
+
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .userInitiated))
+        timer.schedule(deadline: .now() + timeoutSeconds)
+        timer.setEventHandler {
+            if process.isRunning {
+                process.terminate()
+            }
+        }
+        timer.resume()
+        defer { timer.cancel() }
+
         do { try process.run() } catch { return nil }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        let outputData = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
-        return (process.terminationStatus, String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+        if process.terminationReason == .uncaughtSignal {
+            return nil
+        }
+
+        return (
+            process.terminationStatus,
+            String(decoding: outputData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        )
     }
 }
 

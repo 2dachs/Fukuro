@@ -60,13 +60,34 @@ struct StaleWorktreeAnalyzer: CandidateAnalyzer {
             guard let age = AnalyzerSupport.ageDays(of: activity, now: context.now),
                   age >= context.projectStaleDays else { return nil }
 
-            // Detached HEADs may hold commits no branch points to, and any change blocks removal.
-            guard context.git.isOnBranch(at: worktree), context.git.isClean(at: worktree) else { return nil }
+            // Detached HEADs may hold commits no branch points to.
+            guard context.git.isOnBranch(at: worktree) else { return nil }
 
             let bytes = DirectoryMeasurer.measure(worktree).bytes
             guard bytes > 0 else { return nil }
 
-            // `git worktree remove` refuses when work would be lost, which is the safety we want.
+            let isClean = context.git.isClean(at: worktree)
+            let unpushedNote = context.git.unpushedState(at: worktree).note
+
+            if !isClean {
+                // Dirty worktrees are surfaced with the reason they cannot be removed (Finder-only).
+                return AnalyzerSupport.candidate(
+                    rule: rule,
+                    key: worktree.path,
+                    title: "\(main.lastPathComponent) / \(worktree.lastPathComponent)",
+                    detail: "\(age) 日間更新なし · 未コミットの変更があるため整理できません（\(unpushedNote)）",
+                    tier: .caution,
+                    urls: [worktree],
+                    bytes: bytes,
+                    lastUsed: activity,
+                    methods: [],
+                    reason: .staleWorktree,
+                    prefersCommand: false
+                )
+            }
+
+            // `git worktree remove` (without `--force`) refuses when work would be lost,
+            // and never falls back to Trash.
             let spec = CommandSpec(
                 command: ["git", "-C", main.path, "worktree", "remove", worktree.path],
                 binaryCandidates: binaries
@@ -75,7 +96,7 @@ struct StaleWorktreeAnalyzer: CandidateAnalyzer {
                 rule: rule,
                 key: worktree.path,
                 title: "\(main.lastPathComponent) / \(worktree.lastPathComponent)",
-                detail: "\(age) 日間更新なし・未コミットの変更なし・\(context.git.unpushedState(at: worktree).note)（ブランチは残ります）",
+                detail: "\(age) 日間更新なし・未コミットの変更なし・\(unpushedNote)（ブランチは残ります）",
                 tier: .redownloadable,
                 urls: [worktree],
                 bytes: bytes,
@@ -95,6 +116,8 @@ struct DevArtifactAnalyzer {
         (".venv", ["pyproject.toml", "requirements.txt", "uv.lock", "Pipfile"], "uv sync / pip install など"),
         ("target", ["Cargo.toml"], "cargo build"),
         (".next", ["package.json"], "next build / next dev"),
+        (".build", ["Package.swift"], "swift build"),
+        ("Pods", ["Podfile.lock"], "pod install"),
     ]
     static let minimumBytes: Int64 = 20 * 1024 * 1024
 
@@ -123,16 +146,19 @@ struct DevArtifactAnalyzer {
                     let bytes = DirectoryMeasurer.measure(folder).bytes
                     guard bytes >= Self.minimumBytes else { continue }
 
+                    let isTracked = context.git.hasTrackedFiles(in: artifact.folder, at: project)
                     result.append(AnalyzerSupport.candidate(
                         rule: rule,
                         key: folder.path,
                         title: "\(project.lastPathComponent) / \(artifact.folder)",
-                        detail: "\(age) 日間更新なし · \(artifact.rebuild) で再作成できます",
-                        tier: .redownloadable,
+                        detail: isTracked
+                            ? "要確認: git で追跡中のため整理できません（Finder で確認してください）"
+                            : "\(age) 日間更新なし · \(artifact.rebuild) で再作成できます",
+                        tier: isTracked ? .caution : .redownloadable,
                         urls: [folder.standardizedFileURL],
                         bytes: bytes,
                         lastUsed: activity,
-                        methods: [.trash],
+                        methods: isTracked ? [] : [.trash],
                         reason: .devArtifact
                     ))
                 }
