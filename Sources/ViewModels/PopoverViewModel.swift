@@ -108,7 +108,7 @@ final class PopoverViewModel: ObservableObject {
         self.aiScanProvider = aiScanProvider ?? { options in
             let rules = RulePackLoader.loadDefault(home: home).filter { !options.disabledRuleIDs.contains($0.id) }
             return AICacheScanner(
-                home: home, rules: rules, projectRoots: options.projectRoots, staleDays: options.staleDays
+                home: home, rules: rules, projectRoots: options.projectRoots, staleDays: options.staleDays, running: options.running
             ).scan()
         }
         self.unknownCacheProvider = unknownCacheProvider ?? { ignored in
@@ -124,6 +124,7 @@ final class PopoverViewModel: ObservableObject {
         var disabledRuleIDs: Set<String>
         var projectRoots: [URL]
         var staleDays: Int
+        var running: RunningSnapshot = .empty
     }
 
     private func makeExecutor() -> any CleanupExecuting {
@@ -291,7 +292,8 @@ final class PopoverViewModel: ObservableObject {
         let stream = aiScanProvider(ScanOptions(
             disabledRuleIDs: preferences.disabledRuleIDs,
             projectRoots: preferences.projectRootURLs,
-            staleDays: preferences.staleDays
+            staleDays: preferences.staleDays,
+            running: runningSnapshot
         ))
         aiScanTask = Task {
             var found: [CleanupCandidate] = []
@@ -339,10 +341,12 @@ final class PopoverViewModel: ObservableObject {
         refreshVolumeInfo()
 
         // Background pass intentionally skips projectRoots so it never triggers TCC prompts.
+        let running = runningSnapshotProvider()
         let options = ScanOptions(
             disabledRuleIDs: preferences.disabledRuleIDs,
             projectRoots: [],
-            staleDays: preferences.staleDays
+            staleDays: preferences.staleDays,
+            running: running
         )
         var found: [CleanupCandidate] = []
         for await candidate in aiScanProvider(options) {

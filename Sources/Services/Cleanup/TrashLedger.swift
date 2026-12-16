@@ -5,6 +5,36 @@ struct TrashLedgerEntry: Codable, Equatable, Sendable {
     let trashPath: String
     let bytes: Int64
     let date: Date
+    let batchID: String?
+    let batchTitle: String?
+    let itemCount: Int?
+
+    init(
+        originalPath: String,
+        trashPath: String,
+        bytes: Int64,
+        date: Date,
+        batchID: String? = nil,
+        batchTitle: String? = nil,
+        itemCount: Int? = nil
+    ) {
+        self.originalPath = originalPath
+        self.trashPath = trashPath
+        self.bytes = bytes
+        self.date = date
+        self.batchID = batchID
+        self.batchTitle = batchTitle
+        self.itemCount = itemCount
+    }
+}
+
+struct TrashLedgerGroup: Identifiable, Equatable, Sendable {
+    let id: String
+    let title: String
+    let date: Date
+    let totalBytes: Int64
+    let itemCount: Int
+    let entries: [TrashLedgerEntry]
 }
 
 struct PurgeResult: Equatable, Sendable {
@@ -59,6 +89,34 @@ final class TrashLedger: @unchecked Sendable {
 
     var totalBytes: Int64 {
         pruneAndLoad().reduce(0) { $0 + $1.bytes }
+    }
+
+    /// Groups live ledger entries by `batchID` so batch-trashed items appear as one logical unit.
+    func groupedEntries() -> [TrashLedgerGroup] {
+        let alive = pruneAndLoad()
+        var order: [String] = []
+        var grouped: [String: [TrashLedgerEntry]] = [:]
+
+        for entry in alive.sorted(by: { $0.date > $1.date }) {
+            let key = entry.batchID ?? entry.trashPath
+            if grouped[key] == nil { order.append(key) }
+            grouped[key, default: []].append(entry)
+        }
+
+        return order.compactMap { key in
+            guard let items = grouped[key], let first = items.first else { return nil }
+            let total = items.reduce(Int64(0)) { $0 + $1.bytes }
+            let count = items.reduce(0) { $0 + ($1.itemCount ?? 1) }
+            let title = first.batchTitle ?? URL(fileURLWithPath: first.originalPath).lastPathComponent
+            return TrashLedgerGroup(
+                id: key,
+                title: title,
+                date: first.date,
+                totalBytes: total,
+                itemCount: count,
+                entries: items
+            )
+        }
     }
 
     /// Permanently deletes ledger entries that are still inside `~/.Trash`.

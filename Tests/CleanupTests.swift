@@ -300,6 +300,7 @@ final class CleanupExecutorTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: home) }
         let dir = home.appendingPathComponent(".cache/uv")
         try write(100, to: dir.appendingPathComponent("a.bin"))
+        let expectedBytes = DirectoryMeasurer.measure(dir).bytes
         let trashDir = home.appendingPathComponent(".Trash")
         let trashed = trashDir.appendingPathComponent("uv")
 
@@ -314,12 +315,12 @@ final class CleanupExecutorTests: XCTestCase {
 
         let spec = CommandSpec(command: ["uv"], binaryCandidates: [])
         let item = CleanupPlanItem(
-            candidate: candidate(tier: .safe, methods: [.command(spec), .trash], urls: [dir], bytes: 100),
+            candidate: candidate(tier: .safe, methods: [.command(spec), .trash], urls: [dir], bytes: expectedBytes),
             method: .command(spec), fallback: .trash, isHostRunning: false, unavailableReason: nil
         )
         let report = await executor.execute([item])
-        XCTAssertEqual(report.results[0].outcome, .trashed(100))
-        XCTAssertEqual(ledger.totalBytes, 100)
+        XCTAssertEqual(report.results[0].outcome, .trashed(expectedBytes))
+        XCTAssertEqual(ledger.totalBytes, expectedBytes)
     }
 
     func testRefusesPathsOutsideDeclaredRoots() async throws {

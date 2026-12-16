@@ -6,6 +6,15 @@ struct CleanupConfirmSheetView: View {
     let onCancel: () -> Void
 
     @State private var selectedIDs: Set<String>
+    @State private var ageFilter: AgeFilterBucket
+
+    private var hasAgeFilterableItems: Bool {
+        items.contains { $0.candidate.supportsAgeFilter }
+    }
+
+    private var hasBatchTrashItems: Bool {
+        items.contains { $0.candidate.usesBatchTrash && $0.candidate.urls.count > 1 }
+    }
 
     init(
         items: [CleanupPlanItem],
@@ -32,6 +41,7 @@ struct CleanupConfirmSheetView: View {
             initial = Set(items.filter(\.isSelectedByDefault).map(\.id))
         }
         _selectedIDs = State(initialValue: initial)
+        _ageFilter = State(initialValue: .days90)
     }
 
     var body: some View {
@@ -51,30 +61,57 @@ struct CleanupConfirmSheetView: View {
                 }
                 Button("すべて解除") { selectedIDs = [] }
                 Spacer()
+                if hasAgeFilterableItems {
+                    Picker("対象期間", selection: $ageFilter) {
+                        ForEach(AgeFilterBucket.allCases) { bucket in
+                            Text(bucket.label).tag(bucket)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .frame(width: 170)
+                }
             }
             .controlSize(.small)
 
             List {
                 ForEach(items) { item in
+                    let bytes = effectiveBytes(for: item)
                     Toggle(isOn: binding(for: item)) {
-                        row(for: item)
+                        row(for: item, effectiveBytes: bytes)
                     }
                     .toggleStyle(.checkbox)
-                    .disabled(item.method == nil)
+                    .disabled(item.method == nil || (item.candidate.supportsAgeFilter && bytes == 0))
                 }
             }
             .listStyle(.bordered)
 
-            Text(footerText)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(footerText)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                if hasBatchTrashItems {
+                    Text("複数ファイルの項目は 1 つのフォルダにまとめてゴミ箱へ移動します（Finder の「戻す」は使えません。同梱の manifest.json で元の場所を確認できます）。")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
 
             HStack {
                 Spacer()
                 Button("整理する") {
-                    onConfirm(items.filter { selectedIDs.contains($0.id) })
+                    let chosen: [CleanupPlanItem] = items.compactMap { item in
+                        guard selectedIDs.contains(item.id) else { return nil }
+                        var updated = item
+                        if item.candidate.supportsAgeFilter {
+                            updated.ageFilter = ageFilter
+                            guard updated.effectiveBytes() > 0 else { return nil }
+                        }
+                        return updated
+                    }
+                    onConfirm(chosen)
                 }
-                .disabled(selectedIDs.isEmpty)
+                .disabled(selectedRunnableItems.isEmpty)
                 Button("キャンセル", action: onCancel)
                     // Esc and Enter both cancel: running the cleanup always needs an explicit click.
                     .keyboardShortcut(.cancelAction)
@@ -82,10 +119,23 @@ struct CleanupConfirmSheetView: View {
             }
         }
         .padding(16)
-        .frame(width: 540, height: 460)
+        .frame(width: 560, height: 480)
     }
 
-    private func row(for item: CleanupPlanItem) -> some View {
+    private func effectiveBytes(for item: CleanupPlanItem) -> Int64 {
+        item.candidate.supportsAgeFilter
+            ? item.candidate.filteredBytes(for: ageFilter)
+            : item.candidate.reclaimableBytes
+    }
+
+    private var selectedRunnableItems: [CleanupPlanItem] {
+        items.filter { item in
+            guard selectedIDs.contains(item.id), item.method != nil else { return false }
+            return !item.candidate.supportsAgeFilter || effectiveBytes(for: item) > 0
+        }
+    }
+
+    private func row(for item: CleanupPlanItem, effectiveBytes bytes: Int64) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
                 TierBadge(tier: item.candidate.tier)
@@ -93,10 +143,16 @@ struct CleanupConfirmSheetView: View {
                     .font(.caption)
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                Text(ByteFormat.string(from: item.candidate.reclaimableBytes))
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
+                if item.candidate.supportsAgeFilter, bytes == 0 {
+                    Text("対象なし")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                } else {
+                    Text(ByteFormat.string(from: bytes))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
             }
             HStack(spacing: 4) {
                 Text(item.methodLabel)
@@ -104,6 +160,12 @@ struct CleanupConfirmSheetView: View {
                     .foregroundStyle(.secondary)
                 if item.fallback != nil {
                     Text("（失敗時はゴミ箱へ）")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                }
+                if item.candidate.supportsAgeFilter, ageFilter != .all {
+                    let count = item.candidate.filteredUnits(for: ageFilter).count
+                    Text("（\(ageFilter.label): \(count) 件）")
                         .font(.system(size: 10))
                         .foregroundStyle(.secondary)
                 }
@@ -127,11 +189,11 @@ struct CleanupConfirmSheetView: View {
     }
 
     private var footerText: String {
-        let selected = items.filter { selectedIDs.contains($0.id) }
+        let selected = selectedRunnableItems
         let immediate = selected.filter { if case .command = $0.method { return true } else { return false } }
         let trashed = selected.filter { $0.method == .trash }
         func total(_ list: [CleanupPlanItem]) -> String {
-            ByteFormat.string(from: list.reduce(Int64(0)) { $0 + $1.candidate.reclaimableBytes })
+            ByteFormat.string(from: list.reduce(Int64(0)) { $0 + effectiveBytes(for: $1) })
         }
         return "選択中 \(selected.count) 件 · コマンドで整理 \(total(immediate)) · ゴミ箱へ \(total(trashed))"
     }

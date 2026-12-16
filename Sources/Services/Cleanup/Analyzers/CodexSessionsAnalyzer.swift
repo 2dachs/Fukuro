@@ -80,6 +80,7 @@ struct CodexSessionsAnalyzer: CandidateAnalyzer {
         let activeBytes = activeFiles.reduce(Int64(0)) { $0 + $1.bytes }
         if activeBytes > 0 {
             let latest = activeFiles.compactMap(\.modified).max()
+            let units = activeFiles.map { CleanupUnit(urls: [$0.url], bytes: $0.bytes, lastModified: $0.modified) }
             results.append(AnalyzerSupport.candidate(
                 rule: rule,
                 key: "active:" + root.path,
@@ -90,7 +91,10 @@ struct CodexSessionsAnalyzer: CandidateAnalyzer {
                 bytes: activeBytes,
                 lastUsed: latest,
                 methods: [.trash],
-                reason: .cache
+                reason: .cache,
+                units: units,
+                usesBatchTrash: true,
+                parentCleanupRoot: root.standardizedFileURL
             ))
         }
 

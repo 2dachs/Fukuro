@@ -69,12 +69,13 @@ struct AICacheScanner: Sendable {
         projectRoots: [URL] = [],
         staleDays: Int = 90,
         git: any GitInspecting = GitInspector(),
+        running: RunningSnapshot = .empty,
         maxConcurrency: Int = 4
     ) {
         self.home = home.standardizedFileURL
         self.rules = rules
         self.projectRoots = projectRoots.map(\.standardizedFileURL)
-        self.context = AnalyzerContext(home: home.standardizedFileURL, staleDays: staleDays, git: git)
+        self.context = AnalyzerContext(home: home.standardizedFileURL, staleDays: staleDays, git: git, running: running)
         self.maxConcurrency = max(1, maxConcurrency)
     }
 
@@ -186,12 +187,52 @@ struct AICacheScanner: Sendable {
         }
     }
 
-    static func makeCandidate(_ target: Target, home: URL) -> CleanupCandidate? {
-        let measurement = DirectoryMeasurer.measure(target.url)
-        guard measurement.bytes > 0 else { return nil }
+    private static let fileLevelPartialRuleIDs: Set<String> = [
+        "codex.archived",
+        "codex.images",
+        "claude-code.history",
+        "gemini.brain",
+    ]
 
+    static func makeCandidate(_ target: Target, home: URL) -> CleanupCandidate? {
         let rule = target.rule
         let isChild = rule.granularity == .children
+
+        var units: [CleanupUnit] = []
+        var usesBatchTrash = false
+        var parentCleanupRoot: URL? = nil
+        let urls: [URL]
+        let measurement: DirectoryMeasurement
+
+        if Self.fileLevelPartialRuleIDs.contains(rule.id), AnalyzerSupport.isDirectory(target.url) {
+            let children = AnalyzerSupport.children(of: target.url).map(\.standardizedFileURL)
+            var totalBytes: Int64 = 0
+            var totalFiles = 0
+            var latest: Date?
+            for child in children {
+                let m = DirectoryMeasurer.measure(child)
+                guard m.bytes > 0 else { continue }
+                units.append(CleanupUnit(urls: [child], bytes: m.bytes, lastModified: m.lastModified))
+                totalBytes += m.bytes
+                totalFiles += m.fileCount
+                if let mod = m.lastModified, latest.map({ mod > $0 }) ?? true {
+                    latest = mod
+                }
+            }
+            guard totalBytes > 0 else { return nil }
+            measurement = DirectoryMeasurement(bytes: totalBytes, fileCount: totalFiles, lastModified: latest)
+            urls = units.flatMap(\.urls)
+            usesBatchTrash = true
+            parentCleanupRoot = target.url
+        } else {
+            measurement = DirectoryMeasurer.measure(target.url)
+            guard measurement.bytes > 0 else { return nil }
+            urls = [target.url]
+            if rule.category == .localModel {
+                units = [CleanupUnit(urls: [target.url], bytes: measurement.bytes, lastModified: measurement.lastModified)]
+            }
+        }
+
         let title: String
         if isChild {
             title = HuggingFaceNaming.displayName(for: target.url.lastPathComponent)
@@ -213,12 +254,15 @@ struct AICacheScanner: Sendable {
             detail: rule.detail ?? "",
             category: rule.category,
             tier: rule.tier,
-            urls: [target.url],
+            urls: urls,
             reclaimableBytes: measurement.bytes,
             lastUsed: measurement.lastModified,
             methods: rule.cleanupMethods(),
             hostProcess: rule.matcher,
-            reason: rule.category == .localModel ? .model : .cache
+            reason: rule.category == .localModel ? .model : .cache,
+            units: units,
+            usesBatchTrash: usesBatchTrash,
+            parentCleanupRoot: parentCleanupRoot
         )
     }
 }

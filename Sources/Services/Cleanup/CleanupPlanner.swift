@@ -27,7 +27,7 @@ struct CleanupPlanner: Sendable {
             }
 
             var fallback: CleanupMethod?
-            if case .command = chosen, candidate.tier == .safe || candidate.prefersCommand,
+            if case .command = chosen, candidate.tier == .safe,
                candidate.methods.contains(.trash) {
                 fallback = .trash
             }
