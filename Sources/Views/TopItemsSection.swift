@@ -8,6 +8,7 @@ struct TopItemsSection: View {
     let deletingItemID: String?
     let onRequestDelete: (FileItem) -> Void
     let onRevealInFinder: (FileItem) -> Void
+    var onGuideHover: ((String, Bool) -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -29,7 +30,8 @@ struct TopItemsSection: View {
                         isInteractionLocked: isInteractionLocked,
                         isDeletingThisItem: deletingItemID == item.id,
                         onRequestDelete: { onRequestDelete(item) },
-                        onRevealInFinder: { onRevealInFinder(item) }
+                        onRevealInFinder: { onRevealInFinder(item) },
+                        onGuideHover: onGuideHover
                     )
                 }
             }
@@ -45,11 +47,24 @@ private struct TopItemRow: View {
     let isDeletingThisItem: Bool
     let onRequestDelete: () -> Void
     let onRevealInFinder: () -> Void
+    var onGuideHover: ((String, Bool) -> Void)?
 
     @State private var isHovered = false
 
+    private var owlGuide: String {
+        showsDeleteButton
+            ? "クリックで Finder に表示するよ。右の「ゴミ箱へ」でゴミ箱へ移せるよ"
+            : "システムや保護対象のフォルダだから Hoot からは消せないよ。クリックで Finder に開けるよ"
+    }
+
     var body: some View {
-        HoverTrackingContainer(isHovered: $isHovered) {
+        HoverTrackingContainer(isHovered: Binding(
+            get: { isHovered },
+            set: { newValue in
+                isHovered = newValue
+                onGuideHover?(owlGuide, newValue)
+            }
+        )) {
             HStack(alignment: .center, spacing: 6) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(item.name)

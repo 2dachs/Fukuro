@@ -21,7 +21,7 @@ test: gen
 	rm -rf "$(BUILD_DIR)/Build/Products/Debug/Hoot.app"
 
 run: install
-	@pkill -x Hoot || true
+	@pkill -x Hoot && sleep 0.3 || true
 	open "$(INSTALLED_APP)"
 
 install: build

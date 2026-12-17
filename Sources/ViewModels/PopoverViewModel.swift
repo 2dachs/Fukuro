@@ -33,6 +33,7 @@ final class PopoverViewModel: ObservableObject {
     @Published private(set) var activeAlerts: [MonitorAlert] = []
     @Published private(set) var autoCleanupLogs: [AutoCleanupLogEntry] = []
     @Published private(set) var autoCleanupLogSummaries: [AutoCleanupLogSummary] = []
+    @Published var owlGuideText: String?
 
     let preferences: HootPreferences
 
@@ -646,6 +647,14 @@ final class PopoverViewModel: ObservableObject {
 
     func performOpenLoginItemsSettings() {
         launchAtLogin.openSystemSettings()
+    }
+
+    func setOwlGuide(_ text: String, active: Bool) {
+        if active {
+            owlGuideText = text
+        } else if owlGuideText == text {
+            owlGuideText = nil
+        }
     }
 
     func quit() {
