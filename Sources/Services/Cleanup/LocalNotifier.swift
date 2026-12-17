@@ -53,7 +53,7 @@ final class LocalNotifier: NSObject, AlertNotifying, UNUserNotificationCenterDel
             content.sound = .default
 
             let request = UNNotificationRequest(
-                identifier: "com.local.sukima.alert.\(alert.kind.rawValue)",
+                identifier: "com.local.hoot.alert.\(alert.kind.rawValue)",
                 content: content,
                 trigger: nil
             )

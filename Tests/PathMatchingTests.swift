@@ -1,5 +1,5 @@
 import XCTest
-@testable import Sukima
+@testable import Hoot
 
 final class PathMatchingTests: XCTestCase {
     func testMatchesBundlePrefixedNameExactMatch() {

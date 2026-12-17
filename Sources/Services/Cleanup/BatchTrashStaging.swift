@@ -35,7 +35,7 @@ struct StagedBatchResult: Sendable {
 }
 
 /// Assembles file-level partial cleanup items into a single staging folder under
-/// `~/Library/Application Support/Sukima/staging/` before moving that folder to Trash,
+/// `~/Library/Application Support/Hoot/staging/` before moving that folder to Trash,
 /// preserving relative paths and a `manifest.json` for manual restoration or crash recovery.
 struct BatchTrashStaging: Sendable {
     let home: URL
@@ -46,7 +46,7 @@ struct BatchTrashStaging: Sendable {
         stagingRoot: URL? = nil
     ) {
         self.home = home.standardizedFileURL
-        self.stagingRoot = (stagingRoot ?? home.appendingPathComponent("Library/Application Support/Sukima/staging", isDirectory: true))
+        self.stagingRoot = (stagingRoot ?? AppSupportPaths.directory(home: home).appendingPathComponent("staging", isDirectory: true))
             .standardizedFileURL
     }
 
@@ -249,7 +249,7 @@ struct BatchTrashStaging: Sendable {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyyMMdd-HHmmss"
         let shortID = String(UUID().uuidString.prefix(8))
-        return "sukima-batch-\(formatter.string(from: now))-\(shortID)"
+        return "hoot-batch-\(formatter.string(from: now))-\(shortID)"
     }
 
     private static func relativePath(of url: URL, home: URL, fallbackIndex: Int) -> String {

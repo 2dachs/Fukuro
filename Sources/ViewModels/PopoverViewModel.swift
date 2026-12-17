@@ -34,7 +34,7 @@ final class PopoverViewModel: ObservableObject {
     @Published private(set) var autoCleanupLogs: [AutoCleanupLogEntry] = []
     @Published private(set) var autoCleanupLogSummaries: [AutoCleanupLogSummary] = []
 
-    let preferences: SukimaPreferences
+    let preferences: HootPreferences
 
     var onDeleteRequested: ((FileItem) -> Void)?
     var onCleanupRequested: (([CleanupPlanItem], _ preselectAll: Bool) -> Void)?
@@ -78,7 +78,7 @@ final class PopoverViewModel: ObservableObject {
 
     init(
         trashService: any TrashRecycling = TrashService(),
-        preferences: SukimaPreferences? = nil,
+        preferences: HootPreferences? = nil,
         ledger: TrashLedger = .makeDefault(),
         runner: any ToolCommandRunning = ToolCommandRunner(),
         executor: (any CleanupExecuting)? = nil,
@@ -91,7 +91,7 @@ final class PopoverViewModel: ObservableObject {
         duplicateModelProvider: (@Sendable () -> [DuplicateModelGroup])? = nil
     ) {
         self.trashService = trashService
-        self.preferences = preferences ?? SukimaPreferences()
+        self.preferences = preferences ?? HootPreferences()
         self.ledger = ledger
         self.runner = runner
         self.planner = CleanupPlanner(runner: runner)
@@ -189,7 +189,7 @@ final class PopoverViewModel: ObservableObject {
     }
 
     var canPurgeLedger: Bool {
-        preferences.allowPurgingSukimaTrash && ledgerBytes > 0
+        preferences.allowPurgingHootTrash && ledgerBytes > 0
     }
 
     func isHostRunning(_ candidate: CleanupCandidate) -> Bool {
@@ -541,14 +541,14 @@ final class PopoverViewModel: ObservableObject {
     }
 
     func requestPurgeLedger() {
-        guard preferences.allowPurgingSukimaTrash, ledgerBytes > 0, !isAIInteractionLocked else { return }
+        guard preferences.allowPurgingHootTrash, ledgerBytes > 0, !isAIInteractionLocked else { return }
         isAwaitingCleanupConfirmation = true
         onPurgeLedgerRequested?(ledgerBytes)
     }
 
     func confirmPurgeLedger() async {
         isAwaitingCleanupConfirmation = false
-        guard preferences.allowPurgingSukimaTrash else { return }
+        guard preferences.allowPurgingHootTrash else { return }
 
         isCleaning = true
         let ledger = self.ledger

@@ -5,7 +5,7 @@ import Foundation
 /// last-run timestamp is older than the user's configured schedule (daily / weekly).
 @MainActor
 final class BackgroundMonitor {
-    static let schedulerIdentifier = "com.local.sukima.background-scan"
+    static let schedulerIdentifier = "com.local.hoot.background-scan"
     static let checkIntervalSeconds: TimeInterval = 3600
     static let toleranceSeconds: TimeInterval = 1800
 

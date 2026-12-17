@@ -1,9 +1,9 @@
 XCODEGEN := $(shell command -v xcodegen 2>/dev/null || echo /opt/homebrew/opt/xcodegen/bin/xcodegen)
-PROJECT := Sukima.xcodeproj
-SCHEME := Sukima
+PROJECT := Hoot.xcodeproj
+SCHEME := Hoot
 BUILD_DIR := build
-APP := $(BUILD_DIR)/Build/Products/Release/Sukima.app
-INSTALLED_APP := /Applications/Sukima.app
+APP := $(BUILD_DIR)/Build/Products/Release/Hoot.app
+INSTALLED_APP := /Applications/Hoot.app
 
 .PHONY: gen build run install clean test measure
 
@@ -18,10 +18,10 @@ measure: build
 
 test: gen
 	xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration Debug -derivedDataPath $(BUILD_DIR) test
-	rm -rf "$(BUILD_DIR)/Build/Products/Debug/Sukima.app"
+	rm -rf "$(BUILD_DIR)/Build/Products/Debug/Hoot.app"
 
 run: install
-	@pkill -x Sukima || true
+	@pkill -x Hoot || true
 	open "$(INSTALLED_APP)"
 
 install: build

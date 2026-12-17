@@ -25,9 +25,10 @@ enum BackgroundScanSchedule: String, CaseIterable, Identifiable, Sendable {
 }
 
 @MainActor
-final class SukimaPreferences: ObservableObject {
+final class HootPreferences: ObservableObject {
     private enum Key {
-        static let allowPurging = "allowPurgingSukimaTrash"
+        static let allowPurging = "allowPurgingHootTrash"
+        static let legacyAllowPurging = "allowPurgingSukimaTrash"
         static let staleDays = "staleDays"
         static let projectRoots = "projectRoots"
         static let disabledRuleIDs = "disabledRuleIDs"
@@ -42,9 +43,9 @@ final class SukimaPreferences: ObservableObject {
 
     private let defaults: UserDefaults
 
-    /// 既定はオフ。オンのときだけ「Sukima がゴミ箱に入れた項目の完全削除」を出す。
-    @Published var allowPurgingSukimaTrash: Bool {
-        didSet { defaults.set(allowPurgingSukimaTrash, forKey: Key.allowPurging) }
+    /// 既定はオフ。オンのときだけ「Hoot がゴミ箱に入れた項目の完全削除」を出す。
+    @Published var allowPurgingHootTrash: Bool {
+        didSet { defaults.set(allowPurgingHootTrash, forKey: Key.allowPurging) }
     }
 
     /// これ以上更新されていないモデルを「未使用」とみなす日数。
@@ -88,7 +89,11 @@ final class SukimaPreferences: ObservableObject {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        self.allowPurgingSukimaTrash = defaults.bool(forKey: Key.allowPurging)
+        if defaults.object(forKey: Key.allowPurging) != nil {
+            self.allowPurgingHootTrash = defaults.bool(forKey: Key.allowPurging)
+        } else {
+            self.allowPurgingHootTrash = defaults.bool(forKey: Key.legacyAllowPurging)
+        }
 
         let storedDays = defaults.integer(forKey: Key.staleDays)
         self.staleDays = Self.staleDayOptions.contains(storedDays) ? storedDays : 90
