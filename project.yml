@@ -1,4 +1,4 @@
-name: Hoot
+name: Fukuro
 options:
   bundleIdPrefix: com.local
   deploymentTarget:
@@ -7,11 +7,11 @@ options:
 settings:
   base:
     CODE_SIGN_IDENTITY: "-"
-    PRODUCT_NAME: Hoot
+    PRODUCT_NAME: Fukuro
     SWIFT_VERSION: "5.0"
     MACOSX_DEPLOYMENT_TARGET: "14.0"
 targets:
-  Hoot:
+  Fukuro:
     type: application
     platform: macOS
     sources:
@@ -20,36 +20,36 @@ targets:
       - path: Resources/Assets.xcassets
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.local.hoot
+        PRODUCT_BUNDLE_IDENTIFIER: com.local.sukima
         INFOPLIST_FILE: Resources/Info.plist
         GENERATE_INFOPLIST_FILE: false
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
       configs:
         Debug:
           ENABLE_TESTABILITY: YES
-  HootTests:
+  FukuroTests:
     type: bundle.unit-test
     platform: macOS
     sources:
       - path: Tests
       - path: Resources/RulePacks
     settings:
-      PRODUCT_BUNDLE_IDENTIFIER: com.local.hoot.tests
-      PRODUCT_NAME: HootTests
-      PRODUCT_MODULE_NAME: HootTests
+      PRODUCT_BUNDLE_IDENTIFIER: com.local.sukima.tests
+      PRODUCT_NAME: FukuroTests
+      PRODUCT_MODULE_NAME: FukuroTests
       GENERATE_INFOPLIST_FILE: true
-      TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Hoot.app/Contents/MacOS/Hoot"
+      TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Fukuro.app/Contents/MacOS/Fukuro"
       BUNDLE_LOADER: "$(TEST_HOST)"
     dependencies:
-      - target: Hoot
+      - target: Fukuro
 schemes:
-  Hoot:
+  Fukuro:
     build:
       targets:
-        Hoot: all
+        Fukuro: all
     run:
       config: Debug
     test:
       config: Debug
       targets:
-        - HootTests
+        - FukuroTests

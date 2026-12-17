@@ -42,7 +42,7 @@ struct PurgeResult: Equatable, Sendable {
     var failedCount: Int
 }
 
-/// Records what Hoot itself moved to the Trash, so it can be purged without
+/// Records what Fukuro itself moved to the Trash, so it can be purged without
 /// ever touching items the user trashed on their own.
 final class TrashLedger: @unchecked Sendable {
     private let fileURL: URL
@@ -63,7 +63,7 @@ final class TrashLedger: @unchecked Sendable {
     static func makeDefault() -> TrashLedger {
         let home = FileManager.default.homeDirectoryForCurrentUser
         return TrashLedger(
-            fileURL: AppSupportPaths.directory(home: home).appendingPathComponent("trash-ledger.json"),
+            fileURL: home.appendingPathComponent("Library/Application Support/Sukima/trash-ledger.json"),
             trashDirectory: home.appendingPathComponent(".Trash")
         )
     }

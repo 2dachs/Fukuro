@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-APP_PATH="${APP_PATH:-build/Build/Products/Release/Hoot.app}"
-BIN_PATH="$APP_PATH/Contents/MacOS/Hoot"
+APP_PATH="${APP_PATH:-build/Build/Products/Release/Fukuro.app}"
+BIN_PATH="$APP_PATH/Contents/MacOS/Fukuro"
 
 print_footprint_summary() {
     local pid="$1"
@@ -21,12 +21,12 @@ print_footprint_summary() {
 }
 
 if [[ "${1:-}" == "--running" ]]; then
-    pid="$(pgrep -x Hoot | head -n 1 || true)"
+    pid="$(pgrep -x Fukuro | head -n 1 || true)"
     if [[ -z "$pid" ]]; then
-        echo "Hoot is not running." >&2
+        echo "Fukuro is not running." >&2
         exit 1
     fi
-    echo "Measuring running Hoot (PID $pid)..."
+    echo "Measuring running Fukuro (PID $pid)..."
     footprint -p "$pid"
     exit 0
 fi
@@ -40,7 +40,7 @@ echo "App bundle size: $(du -sh "$APP_PATH" | awk '{print $1}')"
 echo "Running 5-phase memory benchmark (launch -> ai_scan -> home_scan -> popover -> idle)..."
 echo "----------------------------------------------------------------------------------------"
 
-fifo="$(mktemp -u /tmp/hoot-bench.XXXXXX)"
+fifo="$(mktemp -u /tmp/fukuro-bench.XXXXXX)"
 mkfifo "$fifo"
 cleanup() {
     rm -f "$fifo"
@@ -50,7 +50,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-HOOT_BENCHMARK=1 "$BIN_PATH" > "$fifo" 2>/dev/null &
+FUKURO_BENCHMARK=1 "$BIN_PATH" > "$fifo" 2>/dev/null &
 app_pid=$!
 
 while IFS= read -r line; do

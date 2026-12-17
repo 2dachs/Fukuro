@@ -35,7 +35,7 @@ final class PopoverViewModel: ObservableObject {
     @Published private(set) var autoCleanupLogSummaries: [AutoCleanupLogSummary] = []
     @Published var owlGuideText: String?
 
-    let preferences: HootPreferences
+    let preferences: FukuroPreferences
 
     var onDeleteRequested: ((FileItem) -> Void)?
     var onCleanupRequested: (([CleanupPlanItem], _ preselectAll: Bool) -> Void)?
@@ -79,7 +79,7 @@ final class PopoverViewModel: ObservableObject {
 
     init(
         trashService: any TrashRecycling = TrashService(),
-        preferences: HootPreferences? = nil,
+        preferences: FukuroPreferences? = nil,
         ledger: TrashLedger = .makeDefault(),
         runner: any ToolCommandRunning = ToolCommandRunner(),
         executor: (any CleanupExecuting)? = nil,
@@ -92,7 +92,7 @@ final class PopoverViewModel: ObservableObject {
         duplicateModelProvider: (@Sendable () -> [DuplicateModelGroup])? = nil
     ) {
         self.trashService = trashService
-        self.preferences = preferences ?? HootPreferences()
+        self.preferences = preferences ?? FukuroPreferences()
         self.ledger = ledger
         self.runner = runner
         self.planner = CleanupPlanner(runner: runner)
@@ -190,7 +190,7 @@ final class PopoverViewModel: ObservableObject {
     }
 
     var canPurgeLedger: Bool {
-        preferences.allowPurgingHootTrash && ledgerBytes > 0
+        preferences.allowPurgingFukuroTrash && ledgerBytes > 0
     }
 
     func isHostRunning(_ candidate: CleanupCandidate) -> Bool {
@@ -542,14 +542,14 @@ final class PopoverViewModel: ObservableObject {
     }
 
     func requestPurgeLedger() {
-        guard preferences.allowPurgingHootTrash, ledgerBytes > 0, !isAIInteractionLocked else { return }
+        guard preferences.allowPurgingFukuroTrash, ledgerBytes > 0, !isAIInteractionLocked else { return }
         isAwaitingCleanupConfirmation = true
         onPurgeLedgerRequested?(ledgerBytes)
     }
 
     func confirmPurgeLedger() async {
         isAwaitingCleanupConfirmation = false
-        guard preferences.allowPurgingHootTrash else { return }
+        guard preferences.allowPurgingFukuroTrash else { return }
 
         isCleaning = true
         let ledger = self.ledger

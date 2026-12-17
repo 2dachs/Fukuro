@@ -25,10 +25,9 @@ enum BackgroundScanSchedule: String, CaseIterable, Identifiable, Sendable {
 }
 
 @MainActor
-final class HootPreferences: ObservableObject {
+final class FukuroPreferences: ObservableObject {
     private enum Key {
-        static let allowPurging = "allowPurgingHootTrash"
-        static let legacyAllowPurging = "allowPurgingSukimaTrash"
+        static let allowPurging = "allowPurgingSukimaTrash"
         static let staleDays = "staleDays"
         static let projectRoots = "projectRoots"
         static let disabledRuleIDs = "disabledRuleIDs"
@@ -43,9 +42,9 @@ final class HootPreferences: ObservableObject {
 
     private let defaults: UserDefaults
 
-    /// 既定はオフ。オンのときだけ「Hoot がゴミ箱に入れた項目の完全削除」を出す。
-    @Published var allowPurgingHootTrash: Bool {
-        didSet { defaults.set(allowPurgingHootTrash, forKey: Key.allowPurging) }
+    /// 既定はオフ。オンのときだけ「Fukuro がゴミ箱に入れた項目の完全削除」を出す。
+    @Published var allowPurgingFukuroTrash: Bool {
+        didSet { defaults.set(allowPurgingFukuroTrash, forKey: Key.allowPurging) }
     }
 
     /// これ以上更新されていないモデルを「未使用」とみなす日数。
@@ -89,11 +88,7 @@ final class HootPreferences: ObservableObject {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        if defaults.object(forKey: Key.allowPurging) != nil {
-            self.allowPurgingHootTrash = defaults.bool(forKey: Key.allowPurging)
-        } else {
-            self.allowPurgingHootTrash = defaults.bool(forKey: Key.legacyAllowPurging)
-        }
+        self.allowPurgingFukuroTrash = defaults.bool(forKey: Key.allowPurging)
 
         let storedDays = defaults.integer(forKey: Key.staleDays)
         self.staleDays = Self.staleDayOptions.contains(storedDays) ? storedDays : 90

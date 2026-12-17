@@ -1,5 +1,5 @@
 import XCTest
-@testable import Hoot
+@testable import Fukuro
 
 final class PathMatchingTests: XCTestCase {
     func testMatchesBundlePrefixedNameExactMatch() {

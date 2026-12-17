@@ -1,5 +1,5 @@
 import XCTest
-@testable import Hoot
+@testable import Fukuro
 
 private func makeTempDir(_ label: String = #function) throws -> URL {
     let dir = FileManager.default.temporaryDirectory
@@ -314,7 +314,7 @@ final class UnknownCacheDiscovererTests: XCTestCase {
         let found = discoverer.discover()
         XCTAssertEqual(found.map(\.name), ["SomeBigTool"])
 
-        let userRulesURL = home.appendingPathComponent("Library/Application Support/Hoot/rules.json")
+        let userRulesURL = home.appendingPathComponent("Library/Application Support/Sukima/rules.json")
         let added = try RulePackLoader.appendUserRule(for: unknown, name: "SomeBigTool", home: home, userRulesURL: userRulesURL)
         XCTAssertNotNil(added)
         XCTAssertEqual(added?.tier, .caution)

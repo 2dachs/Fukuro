@@ -69,7 +69,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
             self?.openAICacheFromNotification()
         }
 
-        if ProcessInfo.processInfo.environment["HOOT_BENCHMARK"] == "1" {
+        if ProcessInfo.processInfo.environment["FUKURO_BENCHMARK"] == "1" {
             runMemoryBenchmark()
         } else if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
             viewModel.startBackgroundMonitoring()
@@ -133,7 +133,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
             fflush(stdout)
             await checkpoint("ai_scan")
 
-            if ProcessInfo.processInfo.environment["HOOT_BENCHMARK_SKIP_HOME"] != "1" {
+            if ProcessInfo.processInfo.environment["FUKURO_BENCHMARK_SKIP_HOME"] != "1" {
                 let homeStart = ContinuousClock.now
                 self.viewModel.startScan()
                 await self.viewModel.waitForHomeScan()
@@ -160,7 +160,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         let hasAlert = !alerts.isEmpty
         button.image = StatusBarIcon.make(hasAlert: hasAlert)
         button.contentTintColor = nil
-        button.toolTip = alerts.first?.title ?? "Hoot"
+        button.toolTip = alerts.first?.title ?? "Fukuro"
     }
 
     @objc private func togglePopover(_ sender: AnyObject?) {
@@ -355,7 +355,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
 
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Hoot がゴミ箱に入れた項目を完全に削除しますか？"
+        alert.messageText = "Fukuro がゴミ箱に入れた項目を完全に削除しますか？"
         alert.informativeText = "合計 \(ByteFormat.string(from: bytes)) を完全に削除します。この操作は取り消せません。\nあなた自身がゴミ箱に入れたファイルは削除されません。"
         alert.addButton(withTitle: "完全に削除")
         alert.addButton(withTitle: "キャンセル")
@@ -393,7 +393,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         )
         let window = NSWindow(contentViewController: controller)
         window.styleMask = [.titled, .closable]
-        window.title = "Hoot 設定"
+        window.title = "Fukuro 設定"
         window.isReleasedWhenClosed = false
         window.center()
         settingsWindow = window

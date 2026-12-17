@@ -3,7 +3,7 @@ import SwiftUI
 struct CapacityBarView: View {
     let volumeInfo: VolumeInfo?
     var aiCacheBytes: Int64 = 0
-    /// Items Hoot moved to the Trash that still occupy disk space.
+    /// Items Fukuro moved to the Trash that still occupy disk space.
     var trashBytes: Int64 = 0
 
     var body: some View {

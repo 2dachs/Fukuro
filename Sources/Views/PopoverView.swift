@@ -15,7 +15,7 @@ struct PopoverView: View {
             )
             .onHover { isHovered in
                 viewModel.setOwlGuide(
-                    "空き容量と、Hoot が見つけた AI キャッシュ・ゴミ箱の割合だよ",
+                    "空き容量と、Fukuro が見つけた AI キャッシュ・ゴミ箱の割合だよ",
                     active: isHovered
                 )
             }
@@ -112,7 +112,7 @@ struct PopoverView: View {
                         title: "ゴミ箱の \(ByteFormat.string(from: viewModel.ledgerBytes)) を完全削除",
                         isEnabled: !viewModel.isAIInteractionLocked,
                         isDestructive: true,
-                        onHoverChange: { viewModel.setOwlGuide("Hoot がゴミ箱に入れた分だけを完全に消すよ。自分で捨てたファイルには触らないよ", active: $0) },
+                        onHoverChange: { viewModel.setOwlGuide("Fukuro がゴミ箱に入れた分だけを完全に消すよ。自分で捨てたファイルには触らないよ", active: $0) },
                         action: viewModel.requestPurgeLedger
                     )
                     .frame(width: 168, height: 24)
@@ -151,7 +151,7 @@ struct PopoverView: View {
                     title: "終了",
                     isEnabled: true,
                     isDestructive: false,
-                    onHoverChange: { viewModel.setOwlGuide("Hoot をメニューバーから終了するよ", active: $0) },
+                    onHoverChange: { viewModel.setOwlGuide("Fukuro をメニューバーから終了するよ", active: $0) },
                     action: viewModel.quit
                 )
                 .frame(width: 56, height: 24)

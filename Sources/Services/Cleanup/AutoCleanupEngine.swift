@@ -63,7 +63,8 @@ final class AutoCleanupLogStore: @unchecked Sendable {
     }
 
     static func makeDefault() -> AutoCleanupLogStore {
-        let dir = AppSupportPaths.directory()
+        let dir = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/Sukima", isDirectory: true)
         return AutoCleanupLogStore(fileURL: dir.appendingPathComponent("auto-cleanup-log.json"))
     }
 

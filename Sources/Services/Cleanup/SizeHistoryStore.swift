@@ -83,7 +83,8 @@ final class SizeHistoryStore: @unchecked Sendable {
     }
 
     static func makeDefault() -> SizeHistoryStore {
-        let dir = AppSupportPaths.directory()
+        let dir = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/Sukima", isDirectory: true)
         return SizeHistoryStore(fileURL: dir.appendingPathComponent("history.json"))
     }
 

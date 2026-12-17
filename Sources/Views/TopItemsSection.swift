@@ -54,7 +54,7 @@ private struct TopItemRow: View {
     private var owlGuide: String {
         showsDeleteButton
             ? "クリックで Finder に表示するよ。右の「ゴミ箱へ」でゴミ箱へ移せるよ"
-            : "システムや保護対象のフォルダだから Hoot からは消せないよ。クリックで Finder に開けるよ"
+            : "システムや保護対象のフォルダだから Fukuro からは消せないよ。クリックで Finder に開けるよ"
     }
 
     var body: some View {

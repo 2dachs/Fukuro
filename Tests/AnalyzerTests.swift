@@ -1,5 +1,5 @@
 import XCTest
-@testable import Hoot
+@testable import Fukuro
 
 private func tempHome() throws -> URL {
     let url = FileManager.default.temporaryDirectory
@@ -494,7 +494,7 @@ final class PreferencesAndScannerTests: XCTestCase {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
 
-        let prefs = HootPreferences(defaults: defaults)
+        let prefs = FukuroPreferences(defaults: defaults)
         XCTAssertEqual(prefs.staleDays, 90)
         XCTAssertTrue(prefs.projectRoots.isEmpty)
         XCTAssertFalse(prefs.notificationsEnabled)
@@ -503,7 +503,7 @@ final class PreferencesAndScannerTests: XCTestCase {
         prefs.projectRoots = ["/Users/x/Dev"]
         prefs.disabledRuleIDs = ["a"]
 
-        let reloaded = HootPreferences(defaults: defaults)
+        let reloaded = FukuroPreferences(defaults: defaults)
         XCTAssertEqual(reloaded.staleDays, 30)
         XCTAssertEqual(reloaded.projectRoots, ["/Users/x/Dev"])
         XCTAssertEqual(reloaded.disabledRuleIDs, ["a"])

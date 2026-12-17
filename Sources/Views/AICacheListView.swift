@@ -242,7 +242,7 @@ private struct AICacheRow: View {
 
     private var owlGuide: String {
         if candidate.methods.isEmpty {
-            return "git 管理中や未コミット変更があるため Hoot からは消さないよ。Finder で確認してね"
+            return "git 管理中や未コミット変更があるため Fukuro からは消さないよ。Finder で確認してね"
         }
         if isHostRunning {
             return "\(candidate.toolName) が実行中だよ。終了してから整理すると安心だよ"

@@ -1,5 +1,5 @@
 import XCTest
-@testable import Hoot
+@testable import Fukuro
 
 private func makeTempHome() throws -> URL {
     let url = FileManager.default.temporaryDirectory
@@ -388,7 +388,7 @@ final class PopoverViewModelCleanupTests: XCTestCase {
         candidates: [CleanupCandidate]
     ) -> PopoverViewModel {
         PopoverViewModel(
-            preferences: HootPreferences(defaults: defaults),
+            preferences: FukuroPreferences(defaults: defaults),
             ledger: TrashLedger(fileURL: root.appendingPathComponent("l.json"), trashDirectory: root.appendingPathComponent(".Trash")),
             runner: StubRunner(),
             executor: StubExecutor(),
@@ -419,7 +419,7 @@ final class PopoverViewModelCleanupTests: XCTestCase {
         let vm = makeViewModel(defaults: defaults, root: root, candidates: [])
         vm.refreshLedger()
         XCTAssertEqual(vm.ledgerBytes, 10)
-        XCTAssertFalse(vm.preferences.allowPurgingHootTrash)
+        XCTAssertFalse(vm.preferences.allowPurgingFukuroTrash)
         XCTAssertFalse(vm.canPurgeLedger)
 
         var purgeRequested = false
@@ -427,7 +427,7 @@ final class PopoverViewModelCleanupTests: XCTestCase {
         vm.requestPurgeLedger()
         XCTAssertFalse(purgeRequested)
 
-        vm.preferences.allowPurgingHootTrash = true
+        vm.preferences.allowPurgingFukuroTrash = true
         XCTAssertTrue(vm.canPurgeLedger)
         vm.requestPurgeLedger()
         XCTAssertTrue(purgeRequested)

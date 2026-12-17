@@ -1,9 +1,9 @@
 XCODEGEN := $(shell command -v xcodegen 2>/dev/null || echo /opt/homebrew/opt/xcodegen/bin/xcodegen)
-PROJECT := Hoot.xcodeproj
-SCHEME := Hoot
+PROJECT := Fukuro.xcodeproj
+SCHEME := Fukuro
 BUILD_DIR := build
-APP := $(BUILD_DIR)/Build/Products/Release/Hoot.app
-INSTALLED_APP := /Applications/Hoot.app
+APP := $(BUILD_DIR)/Build/Products/Release/Fukuro.app
+INSTALLED_APP := /Applications/Fukuro.app
 
 .PHONY: gen build run install clean test measure
 
@@ -18,10 +18,10 @@ measure: build
 
 test: gen
 	xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration Debug -derivedDataPath $(BUILD_DIR) test
-	rm -rf "$(BUILD_DIR)/Build/Products/Debug/Hoot.app"
+	rm -rf "$(BUILD_DIR)/Build/Products/Debug/Fukuro.app"
 
 run: install
-	@pkill -x Hoot && sleep 0.3 || true
+	@pkill -x Fukuro && sleep 0.3 || true
 	open "$(INSTALLED_APP)"
 
 install: build

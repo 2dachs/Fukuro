@@ -1,7 +1,7 @@
 import AppKit
 
 enum StatusBarIcon {
-    /// Renders a crisp 18x18 pt vector owl icon matching Hoot's app icon.
+    /// Renders a crisp 18x18 pt vector owl icon matching Fukuro's app icon.
     /// Normal state uses `isTemplate = true` so macOS adapts it automatically to Light/Dark menu bars.
     /// Alert state draws an orange owl with a small top-right alert dot so warnings remain visible even with notifications off.
     static func make(hasAlert: Bool) -> NSImage {
@@ -93,7 +93,7 @@ enum StatusBarIcon {
             return true
         }
         image.isTemplate = !hasAlert
-        image.accessibilityDescription = hasAlert ? "Hoot（警告あり）" : "Hoot"
+        image.accessibilityDescription = hasAlert ? "Fukuro（警告あり）" : "Fukuro"
         return image
     }
 }

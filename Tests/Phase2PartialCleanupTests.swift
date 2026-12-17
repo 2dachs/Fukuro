@@ -1,5 +1,5 @@
 import XCTest
-@testable import Hoot
+@testable import Fukuro
 
 private func makeP2TempDir() throws -> URL {
     let url = FileManager.default.temporaryDirectory
@@ -87,7 +87,7 @@ final class Phase2PartialCleanupTests: XCTestCase {
         XCTAssertEqual(active.filteredUnits(for: .days90, now: now).count, 2)
 
         let trashDir = home.appendingPathComponent(".Trash", isDirectory: true)
-        let stagingDir = home.appendingPathComponent("Library/Application Support/Hoot/staging", isDirectory: true)
+        let stagingDir = home.appendingPathComponent("Library/Application Support/Sukima/staging", isDirectory: true)
         let ledger = TrashLedger(fileURL: home.appendingPathComponent("ledger.json"), trashDirectory: trashDir)
         let guardian = AICacheSafetyGuard(home: home, allowedRoots: [sessionsRoot])
         let executor = CleanupExecutor(
@@ -293,7 +293,7 @@ final class Phase2PartialCleanupTests: XCTestCase {
 
         let staging = BatchTrashStaging(
             home: home,
-            stagingRoot: home.appendingPathComponent("Library/Application Support/Hoot/staging", isDirectory: true)
+            stagingRoot: home.appendingPathComponent("Library/Application Support/Sukima/staging", isDirectory: true)
         )
         _ = try staging.stage(items: [(fileA, 5)], title: "Codex sessions")
         XCTAssertFalse(FileManager.default.fileExists(atPath: fileA.path))
