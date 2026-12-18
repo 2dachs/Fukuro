@@ -752,23 +752,10 @@
       ],
       "tier": "caution",
       "granularity": "directory",
-      "methods": [
-        {
-          "command": [
-            "docker",
-            "system",
-            "prune",
-            "-f"
-          ],
-          "binaryCandidates": [
-            "/usr/local/bin/docker",
-            "/opt/homebrew/bin/docker",
-            "~/.docker/bin/docker"
-          ]
-        }
-      ],
+      "methods": [],
+      "guidanceOnly": true,
       "verified": "2026-12",
-      "detail": "ディスクイメージはゴミ箱へ移動できません。prune しても縮まない場合があります"
+      "detail": "削除すると Docker 環境全体（イメージ・コンテナ・ボリューム等）が消えます。docker system df / docker volume ls で中身を確認し、ビルドキャッシュや未使用イメージから Docker 側のコマンドで整理してください"
     },
     {
       "id": "codex.worktrees",

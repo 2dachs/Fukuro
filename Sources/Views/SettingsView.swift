@@ -91,7 +91,7 @@ struct SettingsView: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             if preferences.autoCleanEnabled {
-                let safeRules = rules.filter { $0.tier == .safe }
+                let safeRules = rules.filter { $0.tier == .safe && $0.guidanceOnly != true }
                 HStack(spacing: 8) {
                     Button("すべてオン") {
                         preferences.autoCleanRuleIDs = Set(safeRules.map(\.id))

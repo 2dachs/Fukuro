@@ -262,7 +262,8 @@ struct AICacheScanner: Sendable {
             reason: rule.category == .localModel ? .model : .cache,
             units: units,
             usesBatchTrash: usesBatchTrash,
-            parentCleanupRoot: parentCleanupRoot
+            parentCleanupRoot: parentCleanupRoot,
+            isGuidanceOnly: rule.guidanceOnly == true
         )
     }
 }
