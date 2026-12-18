@@ -119,6 +119,37 @@ enum CandidateReason: String, Sendable, Hashable {
     case devArtifact
 }
 
+enum AgeFilterBucket: Int, CaseIterable, Identifiable, Sendable, Hashable {
+    case all = 0
+    case days30 = 30
+    case days90 = 90
+    case days180 = 180
+
+    var id: Int { rawValue }
+
+    var label: String {
+        switch self {
+        case .all: return "すべて"
+        case .days30: return "30日以上前"
+        case .days90: return "90日以上前"
+        case .days180: return "180日以上前"
+        }
+    }
+
+    func cutoffDate(now: Date = Date()) -> Date? {
+        guard rawValue > 0 else { return nil }
+        return now.addingTimeInterval(-Double(rawValue) * 86_400)
+    }
+}
+
+/// An atomic deletion unit inside a partial-cleanup candidate (e.g. a single Codex session
+/// or a Claude `<uuid>.jsonl` paired with its `<uuid>/` subagents directory).
+struct CleanupUnit: Sendable, Hashable {
+    let urls: [URL]
+    let bytes: Int64
+    let lastModified: Date?
+}
+
 struct CleanupCandidate: Identifiable, Sendable, Hashable {
     let id: String
     let ruleID: String
@@ -136,8 +167,35 @@ struct CleanupCandidate: Identifiable, Sendable, Hashable {
     var reason: CandidateReason = .cache
     /// Use the declared command first even for non-safe tiers (e.g. `ollama rm`).
     var prefersCommand = false
+    /// Non-empty when this candidate supports age-based partial cleanup.
+    var units: [CleanupUnit] = []
+    /// True for file-level candidates that should be grouped into a single staging batch before trashing.
+    var usesBatchTrash = false
+    /// Optional root under which empty subdirectories may be cleaned after partial cleanup (never the root itself).
+    var parentCleanupRoot: URL? = nil
 
     var url: URL { urls[0] }
+
+    var supportsAgeFilter: Bool { !units.isEmpty }
+
+    func filteredUnits(for bucket: AgeFilterBucket, now: Date = Date()) -> [CleanupUnit] {
+        guard !units.isEmpty else { return [] }
+        guard let cutoff = bucket.cutoffDate(now: now) else { return units }
+        return units.filter { unit in
+            guard let modified = unit.lastModified else { return false }
+            return modified <= cutoff
+        }
+    }
+
+    func filteredBytes(for bucket: AgeFilterBucket, now: Date = Date()) -> Int64 {
+        guard supportsAgeFilter, bucket != .all else { return reclaimableBytes }
+        return filteredUnits(for: bucket, now: now).reduce(0) { $0 + $1.bytes }
+    }
+
+    func filteredURLs(for bucket: AgeFilterBucket, now: Date = Date()) -> [URL] {
+        guard supportsAgeFilter, bucket != .all else { return urls }
+        return filteredUnits(for: bucket, now: now).flatMap(\.urls)
+    }
 
     func daysSinceLastUsed(now: Date = Date()) -> Int? {
         guard let lastUsed else { return nil }
@@ -157,8 +215,18 @@ struct CleanupPlanItem: Identifiable, Sendable, Hashable {
     let fallback: CleanupMethod?
     let isHostRunning: Bool
     let unavailableReason: String?
+    /// Selected age bucket when the candidate supports partial cleanup.
+    var ageFilter: AgeFilterBucket = .all
 
     var id: String { candidate.id }
+
+    func effectiveBytes(now: Date = Date()) -> Int64 {
+        candidate.filteredBytes(for: ageFilter, now: now)
+    }
+
+    func effectiveURLs(now: Date = Date()) -> [URL] {
+        candidate.filteredURLs(for: ageFilter, now: now)
+    }
 
     var methodLabel: String {
         switch method {
@@ -191,6 +259,7 @@ struct CleanupItemResult: Sendable, Equatable {
     let title: String
     let urls: [URL]
     let outcome: Outcome
+    var skippedModifiedCount: Int = 0
 }
 
 struct CleanupReport: Sendable, Equatable {
@@ -210,6 +279,10 @@ struct CleanupReport: Sendable, Equatable {
         }
     }
 
+    var skippedModifiedCount: Int {
+        results.reduce(0) { $0 + $1.skippedModifiedCount }
+    }
+
     var failures: [CleanupItemResult] {
         results.filter {
             if case .failed = $0.outcome { return true }
@@ -224,6 +297,9 @@ struct CleanupReport: Sendable, Equatable {
         }
         if trashedBytes > 0 {
             parts.append("\(ByteFormat.string(from: trashedBytes)) をゴミ箱へ移動（ゴミ箱を空にすると解放されます）")
+        }
+        if skippedModifiedCount > 0 {
+            parts.append("スキャン後に更新された \(skippedModifiedCount) 件を除外")
         }
         if parts.isEmpty, failures.isEmpty {
             parts.append("容量は変わりませんでした")

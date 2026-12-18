@@ -32,6 +32,7 @@ final class PopoverViewModel: ObservableObject {
     @Published private(set) var duplicateModelGroups: [DuplicateModelGroup] = []
     @Published private(set) var activeAlerts: [MonitorAlert] = []
     @Published private(set) var autoCleanupLogs: [AutoCleanupLogEntry] = []
+    @Published private(set) var autoCleanupLogSummaries: [AutoCleanupLogSummary] = []
 
     let preferences: SukimaPreferences
 
@@ -100,13 +101,14 @@ final class PopoverViewModel: ObservableObject {
         self.notifier = notifier
         self.growthSummary = historyStore.weeklyGrowth()
         self.autoCleanupLogs = autoCleanupLogStore.allEntries
+        self.autoCleanupLogSummaries = autoCleanupLogStore.aggregatedSummaries()
 
         let home = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL
         self.injectedExecutor = executor
         self.aiScanProvider = aiScanProvider ?? { options in
             let rules = RulePackLoader.loadDefault(home: home).filter { !options.disabledRuleIDs.contains($0.id) }
             return AICacheScanner(
-                home: home, rules: rules, projectRoots: options.projectRoots, staleDays: options.staleDays
+                home: home, rules: rules, projectRoots: options.projectRoots, staleDays: options.staleDays, running: options.running
             ).scan()
         }
         self.unknownCacheProvider = unknownCacheProvider ?? { ignored in
@@ -122,6 +124,7 @@ final class PopoverViewModel: ObservableObject {
         var disabledRuleIDs: Set<String>
         var projectRoots: [URL]
         var staleDays: Int
+        var running: RunningSnapshot = .empty
     }
 
     private func makeExecutor() -> any CleanupExecuting {
@@ -289,7 +292,8 @@ final class PopoverViewModel: ObservableObject {
         let stream = aiScanProvider(ScanOptions(
             disabledRuleIDs: preferences.disabledRuleIDs,
             projectRoots: preferences.projectRootURLs,
-            staleDays: preferences.staleDays
+            staleDays: preferences.staleDays,
+            running: runningSnapshot
         ))
         aiScanTask = Task {
             var found: [CleanupCandidate] = []
@@ -312,10 +316,24 @@ final class PopoverViewModel: ObservableObject {
         !activeAlerts.isEmpty
     }
 
-    func startBackgroundMonitoring() {
-        backgroundMonitor.start { [weak self] in
-            await self?.runBackgroundCheck()
+    func setNotificationClickHandler(_ handler: @escaping @MainActor @Sendable () -> Void) {
+        if let local = notifier as? LocalNotifier {
+            local.setOnNotificationClicked(handler)
         }
+    }
+
+    func startBackgroundMonitoring() {
+        backgroundMonitor.start(
+            scheduleProvider: { [weak self] in
+                self?.preferences.backgroundScanSchedule ?? .off
+            },
+            lastRunProvider: { [weak self] in
+                self?.historyStore.lastBackgroundScanDate
+            },
+            action: { [weak self] in
+                await self?.runBackgroundCheck()
+            }
+        )
     }
 
     func runBackgroundCheck() async {
@@ -323,16 +341,19 @@ final class PopoverViewModel: ObservableObject {
         refreshVolumeInfo()
 
         // Background pass intentionally skips projectRoots so it never triggers TCC prompts.
+        let running = runningSnapshotProvider()
         let options = ScanOptions(
             disabledRuleIDs: preferences.disabledRuleIDs,
             projectRoots: [],
-            staleDays: preferences.staleDays
+            staleDays: preferences.staleDays,
+            running: running
         )
         var found: [CleanupCandidate] = []
         for await candidate in aiScanProvider(options) {
             found.append(candidate)
         }
 
+        historyStore.recordBackgroundScanDate()
         recordHistoryAndEvaluateAlerts(for: found, notify: preferences.notificationsEnabled)
 
         if preferences.autoCleanEnabled, !preferences.autoCleanRuleIDs.isEmpty {
@@ -349,6 +370,7 @@ final class PopoverViewModel: ObservableObject {
             )
             if !report.results.isEmpty {
                 autoCleanupLogs = autoCleanupLogStore.allEntries
+                autoCleanupLogSummaries = autoCleanupLogStore.aggregatedSummaries()
                 refreshVolumeInfo()
                 refreshLedger()
             }
@@ -371,13 +393,14 @@ final class PopoverViewModel: ObservableObject {
         )
         isCleaning = false
         autoCleanupLogs = autoCleanupLogStore.allEntries
+        autoCleanupLogSummaries = autoCleanupLogStore.aggregatedSummaries()
         refreshVolumeInfo()
         refreshLedger()
         if !report.results.isEmpty {
             setDeleteFeedback(report.failures.isEmpty ? .success("自動クリーン完了: \(report.summaryMessage)") : .failure(report.summaryMessage))
             startAIScan()
         } else {
-            setDeleteFeedback(.success("自動クリーンの対象となる項目はありませんでした"))
+            setDeleteFeedback(.success("自動クリーンの対象（合計 100 MB 以上）となる項目はありませんでした"))
         }
     }
 
@@ -401,27 +424,39 @@ final class PopoverViewModel: ObservableObject {
         unknownCaches.removeAll { $0.id == item.id }
     }
 
-    func refreshAlerts() {
-        let evaluator = AlertEvaluator(
-            lowDiskThresholdGB: preferences.lowDiskThresholdGB,
-            dailyGrowthThresholdGB: preferences.dailyGrowthThresholdGB
-        )
-        activeAlerts = evaluator.evaluate(
+    func refreshAlerts(safeReclaimableBytes: Int64? = nil, notify: Bool = false) {
+        let evaluator = AlertEvaluator(thresholds: .fromDefaults())
+        let safeBytes = safeReclaimableBytes ?? self.safeReclaimableBytes
+        let input = AlertEvaluationInput(
             availableDiskBytes: volumeInfo?.availableCapacity,
-            dailyAIGrowthBytes: historyStore.dailyGrowthBytes()
+            totalDiskBytes: volumeInfo?.totalCapacity,
+            growthDeltaBytes: historyStore.sevenDayGrowthBytes(),
+            safeReclaimableBytes: safeBytes
         )
-    }
+        let output = evaluator.evaluate(
+            input: input,
+            previousState: historyStore.alertState,
+            recordNotifications: notify
+        )
+        historyStore.updateAlertState(output.nextState)
+        activeAlerts = output.activeAlerts
 
-    private func recordHistoryAndEvaluateAlerts(for found: [CleanupCandidate], notify: Bool) {
-        historyStore.record(candidates: found, availableDiskBytes: volumeInfo?.availableCapacity)
-        growthSummary = historyStore.weeklyGrowth()
-        refreshAlerts()
-
-        if notify, !activeAlerts.isEmpty {
-            let alerts = activeAlerts
+        if notify, !output.alertsToNotify.isEmpty {
+            let alerts = output.alertsToNotify
             let notifier = self.notifier
             Task { await notifier.notify(alerts) }
         }
+    }
+
+    private func recordHistoryAndEvaluateAlerts(for found: [CleanupCandidate], notify: Bool) {
+        historyStore.record(
+            candidates: found,
+            availableDiskBytes: volumeInfo?.availableCapacity,
+            totalDiskBytes: volumeInfo?.totalCapacity
+        )
+        growthSummary = historyStore.weeklyGrowth()
+        let safeBytes = found.filter { $0.tier == .safe }.reduce(Int64(0)) { $0 + $1.reclaimableBytes }
+        refreshAlerts(safeReclaimableBytes: safeBytes, notify: notify)
     }
 
     private func startSecondaryDiscovery() {

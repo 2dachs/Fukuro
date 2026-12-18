@@ -16,17 +16,18 @@ private func writeBytes(_ url: URL, count: Int, fill: UInt8 = 0x41) throws {
 // MARK: - SizeHistoryStore
 
 final class SizeHistoryStoreTests: XCTestCase {
-    func testWeeklyAndDailyGrowthAndRetention() throws {
+    func testWeeklyGrowthRetentionAndSixHourOverwrite() throws {
         let dir = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        let store = SizeHistoryStore(fileURL: dir.appendingPathComponent("history.json"))
+        let fileURL = dir.appendingPathComponent("history.json")
+        let store = SizeHistoryStore(fileURL: fileURL)
         let now = Date()
-        let cal = Calendar.current
 
-        let oldDate = cal.date(byAdding: .day, value: -100, to: now)!
-        let fiveDaysAgo = cal.date(byAdding: .day, value: -5, to: now)!
-        let yesterday = cal.date(byAdding: .day, value: -1, to: now)!
+        let oldDate = now.addingTimeInterval(-100 * 86_400)
+        let fiveDaysAgo = now.addingTimeInterval(-5 * 86_400)
+        let yesterday = now.addingTimeInterval(-1 * 86_400)
+        let twoHoursAgo = now.addingTimeInterval(-2 * 3600)
 
         store.record(SizeSnapshot(
             dayKey: SizeHistoryStore.dayKey(for: oldDate),
@@ -56,46 +57,217 @@ final class SizeHistoryStoreTests: XCTestCase {
         ), now: yesterday)
 
         store.record(SizeSnapshot(
+            dayKey: SizeHistoryStore.dayKey(for: twoHoursAgo),
+            recordedAt: twoHoursAgo,
+            totalAIBytes: 6_000_000_000,
+            availableDiskBytes: 45_000_000_000,
+            bytesByRule: ["ollama.models": 6_000_000_000],
+            toolByRule: ["ollama.models": "Ollama"]
+        ), now: twoHoursAgo)
+
+        // Recording within 6 hours overwrites the latest snapshot instead of appending.
+        store.record(SizeSnapshot(
             dayKey: SizeHistoryStore.dayKey(for: now),
             recordedAt: now,
             totalAIBytes: 10_000_000_000,
             availableDiskBytes: 42_000_000_000,
+            totalDiskBytes: 500_000_000_000,
+            safeReclaimableBytes: 2_000_000_000,
             bytesByRule: ["ollama.models": 8_000_000_000, "npm.cache": 2_000_000_000],
             toolByRule: ["ollama.models": "Ollama", "npm.cache": "npm"]
         ), now: now)
 
-        // Old snapshot (>90 days) pruned on latest record
+        // Old snapshot (>90 days) pruned; twoHoursAgo was overwritten by now -> 3 snapshots total.
         XCTAssertEqual(store.allSnapshots.count, 3)
-        XCTAssertEqual(store.dailyGrowthBytes(), 6_000_000_000)
+        XCTAssertEqual(store.sevenDayGrowthBytes(now: now), 8_000_000_000)
 
         let weekly = try XCTUnwrap(store.weeklyGrowth(now: now))
         XCTAssertEqual(weekly.deltaBytes, 8_000_000_000)
         XCTAssertEqual(weekly.topTools.first?.tool, "Ollama")
         XCTAssertTrue(weekly.text.contains("Ollama"))
     }
-}
 
-// MARK: - AlertEvaluator & Cooldown
+    func testRecordingGapDoesNotFalseTriggerRapidGrowth() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
 
-final class AlertEvaluatorTests: XCTestCase {
-    func testEvaluatesLowDiskAndRapidGrowth() {
-        let evaluator = AlertEvaluator(lowDiskThresholdGB: 15, dailyGrowthThresholdGB: 5)
+        let store = SizeHistoryStore(fileURL: dir.appendingPathComponent("history.json"))
+        let now = Date()
+        let thirtyDaysAgo = now.addingTimeInterval(-30 * 86_400)
 
-        let both = evaluator.evaluate(availableDiskBytes: 10_000_000_000, dailyAIGrowthBytes: 6_000_000_000)
-        XCTAssertEqual(both.map(\.kind), [.lowDiskSpace, .rapidAIGrowth])
+        store.record(SizeSnapshot(
+            dayKey: SizeHistoryStore.dayKey(for: thirtyDaysAgo),
+            recordedAt: thirtyDaysAgo,
+            totalAIBytes: 1_000_000_000,
+            availableDiskBytes: 80_000_000_000,
+            bytesByRule: [:],
+            toolByRule: [:]
+        ), now: thirtyDaysAgo)
 
-        let none = evaluator.evaluate(availableDiskBytes: 40_000_000_000, dailyAIGrowthBytes: 1_000_000_000)
-        XCTAssertTrue(none.isEmpty)
+        store.record(SizeSnapshot(
+            dayKey: SizeHistoryStore.dayKey(for: now),
+            recordedAt: now,
+            totalAIBytes: 20_000_000_000,
+            availableDiskBytes: 60_000_000_000,
+            bytesByRule: [:],
+            toolByRule: [:]
+        ), now: now)
+
+        XCTAssertNil(store.sevenDayGrowthBytes(now: now), "30-day gap must not be treated as 7-day rapid growth")
     }
 
-    func testCooldownSuppressesDuplicateAlertsWithinWindow() {
-        let tracker = AlertCooldownTracker(cooldownSeconds: 3600)
-        let alert = MonitorAlert(kind: .lowDiskSpace, title: "Low", message: "Low")
+    func testLoadsLegacyArrayHistoryFormatAndPersistsAlertState() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let fileURL = dir.appendingPathComponent("history.json")
+        let legacyJSON = """
+        [
+          {
+            "availableDiskBytes": 50000000000,
+            "bytesByRule": {"npm.cache": 1000},
+            "dayKey": "2026-12-10",
+            "recordedAt": "2026-12-10T00:00:00Z",
+            "toolByRule": {"npm.cache": "npm"},
+            "totalAIBytes": 1000
+          }
+        ]
+        """
+        try legacyJSON.data(using: .utf8)!.write(to: fileURL)
+
+        let store = SizeHistoryStore(fileURL: fileURL)
+        XCTAssertEqual(store.allSnapshots.count, 1)
+        XCTAssertEqual(store.allSnapshots[0].totalAIBytes, 1_000)
+
+        let now = Date()
+        var state = AlertMonitorState()
+        state[.lowDiskSpace] = AlertKindState(isActive: true, lastNotifiedAt: now)
+        store.updateAlertState(state)
+        store.recordBackgroundScanDate(now)
+
+        // Simulate app restart by reloading from disk.
+        let reloaded = SizeHistoryStore(fileURL: fileURL)
+        XCTAssertEqual(reloaded.allSnapshots.count, 1)
+        XCTAssertTrue(reloaded.alertState[.lowDiskSpace].isActive)
+        XCTAssertNotNil(reloaded.alertState[.lowDiskSpace].lastNotifiedAt)
+        XCTAssertNotNil(reloaded.lastBackgroundScanDate)
+    }
+
+    func testCapsRetentionAt200Snapshots() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = SizeHistoryStore(fileURL: dir.appendingPathComponent("history.json"))
+        let start = Date().addingTimeInterval(-80 * 86_400)
+        for i in 0..<220 {
+            let t = start.addingTimeInterval(Double(i) * 7 * 3600)
+            store.record(SizeSnapshot(
+                dayKey: SizeHistoryStore.dayKey(for: t),
+                recordedAt: t,
+                totalAIBytes: Int64(i * 1_000),
+                availableDiskBytes: 50_000_000_000,
+                bytesByRule: [:],
+                toolByRule: [:]
+            ), now: t)
+        }
+
+        XCTAssertEqual(store.allSnapshots.count, SizeHistoryStore.maxSnapshotCount)
+    }
+}
+
+// MARK: - AlertEvaluator (Hysteresis, Suppression, Re-trigger) & BackgroundMonitor
+
+final class AlertEvaluatorTests: XCTestCase {
+    private let gb = AlertThresholds.gigabyte
+
+    func testTriggerHysteresisSuppressionAndRetriggerAfterClear() {
+        let evaluator = AlertEvaluator(thresholds: .default)
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+        // 1. Trigger all three alerts.
+        let triggerInput = AlertEvaluationInput(
+            availableDiskBytes: 18 * gb,
+            totalDiskBytes: 500 * gb,
+            growthDeltaBytes: 6 * gb,
+            safeReclaimableBytes: 12 * gb
+        )
+        let out1 = evaluator.evaluate(input: triggerInput, previousState: AlertMonitorState(), now: t0)
+        XCTAssertEqual(Set(out1.activeAlerts.map(\.kind)), [.lowDiskSpace, .rapidAIGrowth, .safeReclaimable])
+        XCTAssertEqual(Set(out1.alertsToNotify.map(\.kind)), [.lowDiskSpace, .rapidAIGrowth, .safeReclaimable])
+
+        // 2. Stay in hysteresis zone 1 day later: still active, but suppressed (no re-notification).
+        let hysteresisInput = AlertEvaluationInput(
+            availableDiskBytes: 22 * gb, // >20GB but <=25GB
+            totalDiskBytes: 500 * gb,
+            growthDeltaBytes: 3 * gb,    // <5GB but >=2GB
+            safeReclaimableBytes: 7 * gb // <10GB but >=5GB
+        )
+        let t1 = t0.addingTimeInterval(1 * 86_400)
+        let out2 = evaluator.evaluate(input: hysteresisInput, previousState: out1.nextState, now: t1)
+        XCTAssertEqual(Set(out2.activeAlerts.map(\.kind)), [.lowDiskSpace, .rapidAIGrowth, .safeReclaimable])
+        XCTAssertTrue(out2.alertsToNotify.isEmpty, "must suppress duplicate notifications within 7 days")
+
+        // 3. After 7 days still active -> re-notifies.
+        let t8 = t0.addingTimeInterval(8 * 86_400)
+        let out3 = evaluator.evaluate(input: hysteresisInput, previousState: out2.nextState, now: t8)
+        XCTAssertEqual(Set(out3.alertsToNotify.map(\.kind)), [.lowDiskSpace, .rapidAIGrowth, .safeReclaimable])
+
+        // 4. Clear all three alerts.
+        let clearInput = AlertEvaluationInput(
+            availableDiskBytes: 100 * gb, // >25GB and 20% > 12%
+            totalDiskBytes: 500 * gb,
+            growthDeltaBytes: 1 * gb,     // <2GB
+            safeReclaimableBytes: 4 * gb  // <5GB
+        )
+        let t8h1 = t8.addingTimeInterval(3600)
+        let out4 = evaluator.evaluate(input: clearInput, previousState: out3.nextState, now: t8h1)
+        XCTAssertTrue(out4.activeAlerts.isEmpty)
+        XCTAssertTrue(out4.alertsToNotify.isEmpty)
+
+        // 5. Re-enter trigger condition 1 hour after clear (within 7 days) -> notifies immediately.
+        let t8h2 = t8.addingTimeInterval(7200)
+        let out5 = evaluator.evaluate(input: triggerInput, previousState: out4.nextState, now: t8h2)
+        XCTAssertEqual(Set(out5.alertsToNotify.map(\.kind)), [.lowDiskSpace, .rapidAIGrowth, .safeReclaimable])
+    }
+
+    func testLowDiskRatioTriggerAndClear() {
+        let evaluator = AlertEvaluator(thresholds: .default)
         let t0 = Date()
 
-        XCTAssertEqual(tracker.filterNotifiable([alert], now: t0).count, 1)
-        XCTAssertEqual(tracker.filterNotifiable([alert], now: t0.addingTimeInterval(600)).count, 0)
-        XCTAssertEqual(tracker.filterNotifiable([alert], now: t0.addingTimeInterval(3601)).count, 1)
+        // 40GB free on a 500GB drive is 8% (< 10%) -> triggers even though > 20GB.
+        let out1 = evaluator.evaluate(
+            input: AlertEvaluationInput(availableDiskBytes: 40 * gb, totalDiskBytes: 500 * gb, growthDeltaBytes: nil, safeReclaimableBytes: 0),
+            previousState: AlertMonitorState(),
+            now: t0
+        )
+        XCTAssertEqual(out1.activeAlerts.map(\.kind), [.lowDiskSpace])
+
+        // 55GB free is 11% (<= 12%) -> stays active.
+        let out2 = evaluator.evaluate(
+            input: AlertEvaluationInput(availableDiskBytes: 55 * gb, totalDiskBytes: 500 * gb, growthDeltaBytes: nil, safeReclaimableBytes: 0),
+            previousState: out1.nextState,
+            now: t0.addingTimeInterval(3600)
+        )
+        XCTAssertEqual(out2.activeAlerts.map(\.kind), [.lowDiskSpace])
+
+        // 65GB free is 13% (> 12% and > 25GB) -> clears.
+        let out3 = evaluator.evaluate(
+            input: AlertEvaluationInput(availableDiskBytes: 65 * gb, totalDiskBytes: 500 * gb, growthDeltaBytes: nil, safeReclaimableBytes: 0),
+            previousState: out2.nextState,
+            now: t0.addingTimeInterval(7200)
+        )
+        XCTAssertTrue(out3.activeAlerts.isEmpty)
+    }
+
+    @MainActor
+    func testBackgroundMonitorScheduleDueLogic() {
+        let now = Date()
+        XCTAssertFalse(BackgroundMonitor.isDue(lastRun: nil, schedule: .off, now: now))
+        XCTAssertTrue(BackgroundMonitor.isDue(lastRun: nil, schedule: .daily, now: now))
+        XCTAssertFalse(BackgroundMonitor.isDue(lastRun: now.addingTimeInterval(-12 * 3600), schedule: .daily, now: now))
+        XCTAssertTrue(BackgroundMonitor.isDue(lastRun: now.addingTimeInterval(-25 * 3600), schedule: .daily, now: now))
+        XCTAssertFalse(BackgroundMonitor.isDue(lastRun: now.addingTimeInterval(-3 * 86_400), schedule: .weekly, now: now))
+        XCTAssertTrue(BackgroundMonitor.isDue(lastRun: now.addingTimeInterval(-8 * 86_400), schedule: .weekly, now: now))
     }
 }
 
@@ -234,7 +406,8 @@ final class AutoCleanupEngineTests: XCTestCase {
         let engine = AutoCleanupEngine(
             planner: CleanupPlanner(runner: StubAutoRunner()),
             executor: executor,
-            logStore: logStore
+            logStore: logStore,
+            minimumTotalBytes: 0
         )
 
         // Even if caution.rule is erroneously in enabledRuleIDs, it must NEVER run.
@@ -248,6 +421,61 @@ final class AutoCleanupEngineTests: XCTestCase {
         XCTAssertEqual(logStore.allEntries.count, 1)
         XCTAssertEqual(logStore.allEntries[0].ruleID, "safe.idle")
         XCTAssertEqual(logStore.allEntries[0].trashedBytes, 5_000)
+    }
+
+    func testAutoCleanSkipsBelowMinimumFloorAndAggregatesRepeatedLogs() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let smallCandidate = CleanupCandidate(
+            id: "t3.logs|/tmp/1",
+            ruleID: "t3.logs",
+            toolName: "T3 Code",
+            title: "T3 Code logs",
+            detail: "",
+            category: .aiApp,
+            tier: .safe,
+            urls: [dir.appendingPathComponent("1")],
+            reclaimableBytes: 24_000, // 24 KB (< 100 MB)
+            lastUsed: nil,
+            methods: [.trash],
+            hostProcess: nil
+        )
+
+        let logStore = AutoCleanupLogStore(fileURL: dir.appendingPathComponent("auto-log.json"))
+        let executor = StubAutoExecutor { items in
+            CleanupReport(results: items.map {
+                CleanupItemResult(
+                    candidateID: $0.candidate.id,
+                    title: $0.candidate.title,
+                    urls: $0.candidate.urls,
+                    outcome: .trashed($0.candidate.reclaimableBytes)
+                )
+            })
+        }
+
+        // Default 100 MB floor skips tiny caches.
+        let engine = AutoCleanupEngine(
+            planner: CleanupPlanner(runner: StubAutoRunner()),
+            executor: executor,
+            logStore: logStore
+        )
+        let skipped = await engine.run(candidates: [smallCandidate], enabledRuleIDs: ["t3.logs"], running: .empty)
+        XCTAssertTrue(skipped.results.isEmpty)
+        XCTAssertTrue(logStore.allEntries.isEmpty)
+
+        // Repeated entries within 7 days are aggregated with count and total bytes.
+        let now = Date()
+        logStore.append([
+            AutoCleanupLogEntry(id: "1", date: now.addingTimeInterval(-3 * 86_400), ruleID: "t3.logs", title: "T3 Code logs", freedBytes: 0, trashedBytes: 6_600_000, errorMessage: nil),
+            AutoCleanupLogEntry(id: "2", date: now.addingTimeInterval(-2 * 86_400), ruleID: "t3.logs", title: "T3 Code logs", freedBytes: 0, trashedBytes: 6_600_000, errorMessage: nil),
+            AutoCleanupLogEntry(id: "3", date: now.addingTimeInterval(-1 * 86_400), ruleID: "t3.logs", title: "T3 Code logs", freedBytes: 0, trashedBytes: 6_600_000, errorMessage: nil),
+        ])
+        let summaries = logStore.aggregatedSummaries(windowDays: 7, now: now)
+        XCTAssertEqual(summaries.count, 1)
+        XCTAssertEqual(summaries[0].count, 3)
+        XCTAssertEqual(summaries[0].totalBytes, 19_800_000)
+        XCTAssertTrue(summaries[0].headlineText.contains("過去7日で3回"))
     }
 }
 

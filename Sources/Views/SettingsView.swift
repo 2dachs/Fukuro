@@ -57,7 +57,12 @@ struct SettingsView: View {
     }
 
     private var notificationsSection: some View {
-        Section("通知と警告") {
+        Section("定期チェックと通知") {
+            Picker("定期 AI キャッシュスキャン", selection: $preferences.backgroundScanSchedule) {
+                ForEach(BackgroundScanSchedule.allCases) { option in
+                    Text(option.label).tag(option)
+                }
+            }
             Toggle(
                 "容量低下・急増時にローカル通知を送る",
                 isOn: Binding(
@@ -70,19 +75,17 @@ struct SettingsView: View {
                     }
                 )
             )
-            Picker("空き容量の警告しきい値", selection: $preferences.lowDiskThresholdGB) {
-                ForEach(SukimaPreferences.lowDiskThresholdOptions, id: \.self) { Text("\($0) GB 未満").tag($0) }
-            }
-            Picker("1 日の AI キャッシュ増加警告", selection: $preferences.dailyGrowthThresholdGB) {
-                ForEach(SukimaPreferences.dailyGrowthThresholdOptions, id: \.self) { Text("+\($0) GB 以上").tag($0) }
-            }
+            Text("空き容量 20 GB（または 10%）未満、7日間で +5 GB 以上の急増、または安全に整理できる量が 10 GB 以上になったときに通知します（同種アラートは解除されるまで 7 日間再通知しません）。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private var autoCleanSection: some View {
         Section("自動クリーン") {
             Toggle("バックグラウンドで安全キャッシュを自動整理する", isOn: $preferences.autoCleanEnabled)
-            Text("オンにすると、6 時間ごとの定期チェック時に、下で選んだ「安全」ルールだけを自動整理します。実行中のツールはスキップされ、完全削除は行いません。")
+            Text("オンにすると、定期チェック時に合計 100 MB 以上かつ下で選んだ「安全」ルールだけを自動整理します。実行中のツールはスキップされ、完全削除は行いません。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -107,16 +110,21 @@ struct SettingsView: View {
                 }
             }
 
-            if !viewModel.autoCleanupLogs.isEmpty {
+            if !viewModel.autoCleanupLogSummaries.isEmpty {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("最近の実行ログ")
                         .font(.caption.weight(.semibold))
                         .padding(.top, 2)
-                    ForEach(viewModel.autoCleanupLogs.prefix(5)) { entry in
-                        HStack {
-                            Text(entry.title).font(.caption2).lineLimit(1)
+                    ForEach(viewModel.autoCleanupLogSummaries.prefix(5)) { entry in
+                        HStack(spacing: 8) {
+                            Text(entry.headlineText)
+                                .font(.caption2)
+                                .foregroundStyle(entry.hasError ? .red : .primary)
+                                .lineLimit(1)
                             Spacer()
-                            Text(entry.summaryText).font(.caption2).foregroundStyle(.secondary)
+                            Text(entry.dateText)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
                         }
                     }
                 }

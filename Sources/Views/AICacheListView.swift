@@ -87,17 +87,16 @@ struct AICacheListView: View {
     private var summaryBar: some View {
         HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 1) {
-                Text("合計 \(ByteFormat.string(from: viewModel.aiTotalBytes))（\(viewModel.candidates.count) 件）")
-                    .font(.caption)
+                if let growth = viewModel.growthSummary {
+                    Text("合計 \(ByteFormat.string(from: viewModel.aiTotalBytes))（\(growth.diffLabel)）")
+                        .font(.caption)
+                } else {
+                    Text("合計 \(ByteFormat.string(from: viewModel.aiTotalBytes))（\(viewModel.candidates.count) 件）")
+                        .font(.caption)
+                }
                 Text("安全に整理できる量 \(ByteFormat.string(from: viewModel.safeReclaimableBytes))（\(viewModel.safeCandidates.count) 件）")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
-                if let growth = viewModel.growthSummary {
-                    Text("推移: \(growth.text)")
-                        .font(.system(size: 10))
-                        .foregroundStyle(growth.deltaBytes > 0 ? .orange : .secondary)
-                        .lineLimit(1)
-                }
             }
             Spacer()
             AppKitActionButton(

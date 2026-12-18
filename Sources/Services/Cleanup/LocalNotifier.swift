@@ -5,12 +5,26 @@ protocol AlertNotifying: Sendable {
     func notify(_ alerts: [MonitorAlert]) async
 }
 
-final class LocalNotifier: AlertNotifying {
-    private let cooldown = AlertCooldownTracker()
+final class LocalNotifier: NSObject, AlertNotifying, UNUserNotificationCenterDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var onNotificationClickedHandler: (@MainActor @Sendable () -> Void)?
 
     /// Avoids touching UNUserNotificationCenter in unit test hostless or non-bundled contexts.
     private static var canUseUserNotifications: Bool {
         Bundle.main.bundleURL.pathExtension == "app" && Bundle.main.bundleIdentifier != nil
+    }
+
+    override init() {
+        super.init()
+        if Self.canUseUserNotifications {
+            UNUserNotificationCenter.current().delegate = self
+        }
+    }
+
+    func setOnNotificationClicked(_ handler: @escaping @MainActor @Sendable () -> Void) {
+        lock.withLock {
+            onNotificationClickedHandler = handler
+        }
     }
 
     /// Requests notification authorization only when the user explicitly opts in from Settings.
@@ -24,9 +38,7 @@ final class LocalNotifier: AlertNotifying {
     }
 
     func notify(_ alerts: [MonitorAlert]) async {
-        guard Self.canUseUserNotifications else { return }
-        let deliverable = cooldown.filterNotifiable(alerts)
-        guard !deliverable.isEmpty else { return }
+        guard Self.canUseUserNotifications, !alerts.isEmpty else { return }
 
         let center = UNUserNotificationCenter.current()
         let settings = await center.notificationSettings()
@@ -34,7 +46,7 @@ final class LocalNotifier: AlertNotifying {
             return
         }
 
-        for alert in deliverable {
+        for alert in alerts {
             let content = UNMutableNotificationContent()
             content.title = alert.title
             content.body = alert.message
@@ -47,5 +59,21 @@ final class LocalNotifier: AlertNotifying {
             )
             try? await center.add(request)
         }
+    }
+
+    // MARK: - UNUserNotificationCenterDelegate
+
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        let handler = lock.withLock { onNotificationClickedHandler }
+        if let handler {
+            Task { @MainActor in
+                handler()
+            }
+        }
+        completionHandler()
     }
 }

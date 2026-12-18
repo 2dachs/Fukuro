@@ -33,17 +33,20 @@ struct HuggingFaceAnalyzer: CandidateAnalyzer {
 
             let remaining = measurement.bytes - (stale?.bytes ?? 0)
             if remaining > 0 {
+                let repoURL = repo.standardizedFileURL
                 result.append(AnalyzerSupport.candidate(
                     rule: rule,
                     key: repo.path,
                     title: name,
                     detail: rule.detail ?? "",
                     tier: rule.tier,
-                    urls: [repo.standardizedFileURL],
+                    urls: [repoURL],
                     bytes: remaining,
                     lastUsed: measurement.lastModified,
                     methods: rule.cleanupMethods().isEmpty ? [.trash] : rule.cleanupMethods(),
-                    reason: .model
+                    reason: .model,
+                    units: [CleanupUnit(urls: [repoURL], bytes: remaining, lastModified: measurement.lastModified)],
+                    usesBatchTrash: false
                 ))
             }
         }

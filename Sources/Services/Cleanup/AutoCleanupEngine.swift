@@ -9,6 +9,10 @@ struct AutoCleanupLogEntry: Codable, Identifiable, Equatable, Sendable {
     let trashedBytes: Int64
     let errorMessage: String?
 
+    var totalAffectedBytes: Int64 {
+        freedBytes + trashedBytes
+    }
+
     var summaryText: String {
         if let errorMessage {
             return "失敗: \(errorMessage)"
@@ -20,6 +24,30 @@ struct AutoCleanupLogEntry: Codable, Identifiable, Equatable, Sendable {
             return "\(ByteFormat.string(from: trashedBytes)) をゴミ箱へ"
         }
         return "変化なし"
+    }
+}
+
+/// Display-ready aggregated log row (repeated items within the window are collapsed into one row).
+struct AutoCleanupLogSummary: Identifiable, Equatable, Sendable {
+    let id: String
+    let ruleID: String
+    let title: String
+    let latestDate: Date
+    let count: Int
+    let windowDays: Int
+    let totalBytes: Int64
+    let latestSummaryText: String
+    let hasError: Bool
+
+    var headlineText: String {
+        if count > 1 {
+            return "\(title) · 過去\(windowDays)日で\(count)回 · 合計\(ByteFormat.string(from: totalBytes))"
+        }
+        return "\(title) · \(latestSummaryText)"
+    }
+
+    var dateText: String {
+        latestDate.formatted(date: .numeric, time: .shortened)
     }
 }
 
@@ -42,6 +70,55 @@ final class AutoCleanupLogStore: @unchecked Sendable {
 
     var allEntries: [AutoCleanupLogEntry] {
         lock.withLock { entries }
+    }
+
+    /// Aggregates repeated entries for the same `(ruleID, title)` within the past `windowDays` days.
+    func aggregatedSummaries(windowDays: Int = 7, now: Date = Date()) -> [AutoCleanupLogSummary] {
+        let list = lock.withLock { entries }
+        return Self.aggregate(list, windowDays: windowDays, now: now)
+    }
+
+    static func aggregate(
+        _ entries: [AutoCleanupLogEntry],
+        windowDays: Int = 7,
+        now: Date = Date()
+    ) -> [AutoCleanupLogSummary] {
+        guard !entries.isEmpty else { return [] }
+        let cutoff = now.addingTimeInterval(-Double(windowDays) * 86_400)
+
+        struct GroupKey: Hashable {
+            let ruleID: String
+            let title: String
+            let isRecent: Bool
+        }
+
+        var order: [GroupKey] = []
+        var grouped: [GroupKey: [AutoCleanupLogEntry]] = [:]
+
+        for entry in entries.sorted(by: { $0.date > $1.date }) {
+            let key = GroupKey(ruleID: entry.ruleID, title: entry.title, isRecent: entry.date >= cutoff)
+            if grouped[key] == nil {
+                order.append(key)
+            }
+            grouped[key, default: []].append(entry)
+        }
+
+        return order.compactMap { key in
+            guard let group = grouped[key], let latest = group.first else { return nil }
+            let totalBytes = group.reduce(Int64(0)) { $0 + $1.totalAffectedBytes }
+            let hasError = group.contains { $0.errorMessage != nil }
+            return AutoCleanupLogSummary(
+                id: "\(key.ruleID)|\(key.title)|\(key.isRecent ? "recent" : "older")|\(latest.id)",
+                ruleID: latest.ruleID,
+                title: latest.title,
+                latestDate: latest.date,
+                count: key.isRecent ? group.count : 1,
+                windowDays: windowDays,
+                totalBytes: key.isRecent ? totalBytes : latest.totalAffectedBytes,
+                latestSummaryText: latest.summaryText,
+                hasError: hasError
+            )
+        }
     }
 
     func append(_ newEntries: [AutoCleanupLogEntry]) {
@@ -81,11 +158,28 @@ final class AutoCleanupLogStore: @unchecked Sendable {
 }
 
 struct AutoCleanupEngine: Sendable {
+    /// Minimum total reclaimable bytes across eligible rules before auto-cleanup executes (100 MB).
+    static let defaultMinimumTotalBytes: Int64 = 100_000_000
+
     let planner: CleanupPlanner
     let executor: any CleanupExecuting
     let logStore: AutoCleanupLogStore
+    let minimumTotalBytes: Int64
 
-    /// Filters candidates to strictly opt-in, `.safe`-tier, non-running items and executes cleanup.
+    init(
+        planner: CleanupPlanner,
+        executor: any CleanupExecuting,
+        logStore: AutoCleanupLogStore,
+        minimumTotalBytes: Int64 = defaultMinimumTotalBytes
+    ) {
+        self.planner = planner
+        self.executor = executor
+        self.logStore = logStore
+        self.minimumTotalBytes = minimumTotalBytes
+    }
+
+    /// Filters candidates to strictly opt-in, `.safe`-tier, non-running items and executes cleanup
+    /// only when the combined reclaimable size meets `minimumTotalBytes`.
     func run(
         candidates: [CleanupCandidate],
         enabledRuleIDs: Set<String>,
@@ -103,6 +197,11 @@ struct AutoCleanupEngine: Sendable {
             $0.method != nil && !$0.isHostRunning
         }
         guard !planItems.isEmpty else { return CleanupReport(results: []) }
+
+        let totalReclaimable = planItems.reduce(Int64(0)) { $0 + $1.candidate.reclaimableBytes }
+        guard totalReclaimable >= minimumTotalBytes else {
+            return CleanupReport(results: [])
+        }
 
         let report = await executor.execute(planItems)
         let ruleIDByCandidateID = Dictionary(uniqueKeysWithValues: planItems.map { ($0.candidate.id, $0.candidate.ruleID) })

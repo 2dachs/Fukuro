@@ -73,10 +73,50 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
                 self?.updateStatusItemAppearance(alerts: alerts)
             }
 
+        viewModel.setNotificationClickHandler { [weak self] in
+            self?.openAICacheFromNotification()
+        }
+
         if ProcessInfo.processInfo.environment["SUKIMA_BENCHMARK"] == "1" {
             runMemoryBenchmark()
         } else if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
             viewModel.startBackgroundMonitoring()
+            checkPendingStagingBatches()
+        }
+    }
+
+    private func checkPendingStagingBatches() {
+        let staging = BatchTrashStaging()
+        let pending = staging.pendingBatches()
+        guard !pending.isEmpty else { return }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self else { return }
+            NSApp.activate(ignoringOtherApps: true)
+            let totalBytes = pending.reduce(Int64(0)) { $0 + $1.totalBytes }
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "中断された整理の途中データが見つかりました（\(pending.count) 件・\(ByteFormat.string(from: totalBytes))）"
+            alert.informativeText = "前回の整理が途中で終了したため、ステージング領域にファイルが残っています。処理を選んでください。"
+            alert.addButton(withTitle: "ゴミ箱へ送る")
+            alert.addButton(withTitle: "元の場所へ戻す")
+            alert.addButton(withTitle: "後で")
+
+            let response = alert.runModal()
+            if response == .alertFirstButtonReturn {
+                Task { @MainActor in
+                    let trash = TrashService()
+                    let ledger = TrashLedger.makeDefault()
+                    for batch in pending {
+                        try? await staging.trashBatch(batch, trash: trash, ledger: ledger)
+                    }
+                    self.viewModel.refreshLedger()
+                }
+            } else if response == .alertSecondButtonReturn {
+                for batch in pending {
+                    staging.restoreBatch(batch)
+                }
+            }
         }
     }
 
@@ -148,6 +188,15 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         }
 
         showPopover()
+    }
+
+    private func openAICacheFromNotification() {
+        viewModel.selectedTab = .aiCache
+        if !popover.isShown {
+            showPopover()
+        } else {
+            hostingController.configurePopoverWindow()
+        }
     }
 
     private func showPopover(refreshOnAppear: Bool = true) {

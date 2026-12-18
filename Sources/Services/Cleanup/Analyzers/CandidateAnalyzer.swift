@@ -7,13 +7,22 @@ struct AnalyzerContext: Sendable {
     /// Worktrees and dependency folders older than this are called "abandoned".
     let projectStaleDays: Int
     let git: any GitInspecting
+    let running: RunningSnapshot
     let now: Date
 
-    init(home: URL, staleDays: Int = 90, projectStaleDays: Int = 30, git: any GitInspecting = GitInspector(), now: Date = Date()) {
+    init(
+        home: URL,
+        staleDays: Int = 90,
+        projectStaleDays: Int = 30,
+        git: any GitInspecting = GitInspector(),
+        running: RunningSnapshot = .empty,
+        now: Date = Date()
+    ) {
         self.home = home
         self.staleDays = staleDays
         self.projectStaleDays = projectStaleDays
         self.git = git
+        self.running = running
         self.now = now
     }
 }
@@ -152,7 +161,10 @@ enum AnalyzerSupport {
         lastUsed: Date?,
         methods: [CleanupMethod],
         reason: CandidateReason,
-        prefersCommand: Bool = false
+        prefersCommand: Bool = false,
+        units: [CleanupUnit] = [],
+        usesBatchTrash: Bool = false,
+        parentCleanupRoot: URL? = nil
     ) -> CleanupCandidate {
         CleanupCandidate(
             id: rule.id + "|" + key,
@@ -168,7 +180,10 @@ enum AnalyzerSupport {
             methods: methods,
             hostProcess: rule.matcher,
             reason: reason,
-            prefersCommand: prefersCommand
+            prefersCommand: prefersCommand,
+            units: units,
+            usesBatchTrash: usesBatchTrash,
+            parentCleanupRoot: parentCleanupRoot
         )
     }
 

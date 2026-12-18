@@ -87,15 +87,17 @@ struct OllamaAnalyzer: CandidateAnalyzer {
                 urls: sorted.map(\.url) + exclusive,
                 bytes: bytes,
                 lastUsed: members.compactMap(\.date).max(),
-                methods: [.command(spec), .trash],
+                methods: [.command(spec)],
                 reason: .model,
                 prefersCommand: true
             ))
         }
 
         // Unreferenced blobs (e.g. interrupted downloads) are only reported when every
-        // manifest was understood; otherwise "unreferenced" could be a parse artifact.
-        if !models.isEmpty, !hadParseFailure {
+        // manifest was understood AND Ollama is not currently running (to avoid touching active downloads).
+        let ollamaRunning = context.running.matches(rule.matcher)
+            || context.running.matches(ToolProcessMatcher(names: ["ollama"]))
+        if !models.isEmpty, !hadParseFailure, !ollamaRunning {
             let referenced = Set(referenceCount.keys)
             let orphans = AnalyzerSupport.children(of: blobsRoot).filter { !referenced.contains($0.lastPathComponent) }
             let bytes = orphans.reduce(Int64(0)) { $0 + AnalyzerSupport.fileSize($1) }
