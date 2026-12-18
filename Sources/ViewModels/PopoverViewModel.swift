@@ -164,7 +164,12 @@ final class PopoverViewModel: ObservableObject {
     }
 
     var safeCandidates: [CleanupCandidate] {
-        candidates.filter { $0.tier == .safe }
+        candidates.filter {
+            $0.tier == .safe
+                && !$0.methods.isEmpty
+                && $0.reason != .devArtifact
+                && $0.reason != .staleWorktree
+        }
     }
 
     var safeReclaimableBytes: Int64 {

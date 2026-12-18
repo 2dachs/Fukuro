@@ -55,15 +55,15 @@ private struct TopItemRow: View {
                     Text(item.name)
                         .font(.caption)
                         .lineLimit(1)
-                        .contentShape(Rectangle())
-                        .onTapGesture(perform: onRevealInFinder)
-                        .help("Finderで表示")
                     Text(item.url.path)
                         .font(.system(size: 10))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onRevealInFinder)
+                .help("\(item.url.path)（クリックで Finder 表示）")
 
                 Spacer(minLength: 4)
 
@@ -72,7 +72,7 @@ private struct TopItemRow: View {
                     .foregroundStyle(isHovered ? .primary : .secondary)
                     .monospacedDigit()
 
-                if showsDeleteButton {
+                if showsDeleteButton, isHovered || isDeletingThisItem {
                     AppKitActionButton(
                         title: "ゴミ箱へ",
                         isEnabled: !isInteractionLocked,

@@ -29,10 +29,12 @@ private struct StubGit: GitInspecting {
     var clean = true
     var onBranch = true
     var unpushed = UnpushedState.commits(0)
+    var trackedFolders: Set<String> = []
     func unpushedState(at url: URL) -> UnpushedState { unpushed }
     func isClean(at url: URL) -> Bool { clean }
     func isOnBranch(at url: URL) -> Bool { onBranch }
     func mainRepository(ofWorktree url: URL) -> URL? { GitInspector().mainRepository(ofWorktree: url) }
+    func hasTrackedFiles(in relativePath: String, at repoURL: URL) -> Bool { trackedFolders.contains(relativePath) }
 }
 
 final class OllamaAnalyzerTests: XCTestCase {
@@ -296,14 +298,20 @@ final class WorktreeAnalyzerTests: XCTestCase {
         }
     }
 
-    func testRecentDirtyOrDetachedWorktreesAreNotCandidates() throws {
+    func testRecentOrDetachedWorktreesAreSkippedAndDirtyShowsReason() throws {
         let home = try tempHome()
         defer { try? FileManager.default.removeItem(at: home) }
         _ = try makeWorktree(in: home)
 
         XCTAssertTrue(analyze(home, git: StubGit(), daysLater: 1).isEmpty, "recent")
-        XCTAssertTrue(analyze(home, git: StubGit(clean: false), daysLater: 60).isEmpty, "uncommitted changes")
         XCTAssertTrue(analyze(home, git: StubGit(onBranch: false), daysLater: 60).isEmpty, "detached HEAD")
+
+        let dirty = analyze(home, git: StubGit(clean: false), daysLater: 60)
+        XCTAssertEqual(dirty.count, 1)
+        XCTAssertTrue(dirty[0].methods.isEmpty, "dirty worktree must not be removable")
+        XCTAssertEqual(dirty[0].tier, .caution)
+        XCTAssertTrue(dirty[0].detail.contains("未コミットの変更があるため整理できません"), dirty[0].detail)
+        XCTAssertTrue(SuggestionEngine.make(dirty, staleDays: 90, running: .empty).isEmpty)
     }
 
     func testPlainClonesAreNeverTouched() throws {
@@ -336,22 +344,28 @@ final class WorktreeAnalyzerTests: XCTestCase {
         XCTAssertTrue(inspector.isClean(at: home))
         XCTAssertTrue(inspector.isOnBranch(at: home))
         XCTAssertEqual(inspector.unpushedState(at: home), .noUpstream)
+        XCTAssertTrue(inspector.hasTrackedFiles(in: "a.txt", at: home))
+        XCTAssertFalse(inspector.hasTrackedFiles(in: "node_modules", at: home))
 
         let remote = try tempHome().appendingPathComponent("remote.git")
         defer { try? FileManager.default.removeItem(at: remote.deletingLastPathComponent()) }
         try git(["init", "-q", "--bare", remote.path])
         try git(["remote", "add", "origin", remote.path])
         try git(["push", "-q", "-u", "origin", "main"])
+        inspector.clearCache()
         XCTAssertEqual(inspector.unpushedState(at: home), .commits(0))
 
         try putText("c", home.appendingPathComponent("c.txt"))
         try git(["add", "c.txt"])
         try git(["commit", "-q", "-m", "second"])
+        inspector.clearCache()
         XCTAssertEqual(inspector.unpushedState(at: home), .commits(1))
 
         try putText("b", home.appendingPathComponent("untracked.txt"))
+        inspector.clearCache()
         XCTAssertFalse(inspector.isClean(at: home), "untracked files count as work")
         try git(["checkout", "-q", "--detach"])
+        inspector.clearCache()
         XCTAssertFalse(inspector.isOnBranch(at: home))
     }
 }
@@ -379,6 +393,41 @@ final class DevArtifactAnalyzerTests: XCTestCase {
 
         let recent = DevArtifactAnalyzer().analyze(projectRoots: [projects], context: AnalyzerContext(home: home))
         XCTAssertTrue(recent.isEmpty, "recently touched projects are left alone")
+    }
+
+    func testTrackedArtifactsAreNonRemovableAndDetectsSwiftBuildAndPods() throws {
+        let home = try tempHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let projects = home.appendingPathComponent("Projects")
+
+        let swiftPkg = projects.appendingPathComponent("SwiftApp")
+        try FileManager.default.createDirectory(at: swiftPkg.appendingPathComponent(".git"), withIntermediateDirectories: true)
+        try putText("// swift-tools-version: 5.9", swiftPkg.appendingPathComponent("Package.swift"))
+        try put(21 * 1_048_576, swiftPkg.appendingPathComponent(".build/debug/app.bin"))
+
+        let iosApp = projects.appendingPathComponent("iOSApp")
+        try FileManager.default.createDirectory(at: iosApp.appendingPathComponent(".git"), withIntermediateDirectories: true)
+        try putText("PODS:", iosApp.appendingPathComponent("Podfile.lock"))
+        try put(21 * 1_048_576, iosApp.appendingPathComponent("Pods/Lib/big.bin"))
+
+        let trackedApp = projects.appendingPathComponent("TrackedApp")
+        try FileManager.default.createDirectory(at: trackedApp.appendingPathComponent(".git"), withIntermediateDirectories: true)
+        try putText("{}", trackedApp.appendingPathComponent("package-lock.json"))
+        try put(21 * 1_048_576, trackedApp.appendingPathComponent("node_modules/pkg/big.bin"))
+
+        let git = StubGit(trackedFolders: ["node_modules"])
+        let context = AnalyzerContext(home: home, git: git, now: Date().addingTimeInterval(60 * 86_400))
+        let result = DevArtifactAnalyzer().analyze(projectRoots: [projects], context: context)
+        let byTitle = Dictionary(uniqueKeysWithValues: result.map { ($0.title, $0) })
+
+        XCTAssertEqual(byTitle["SwiftApp / .build"]?.methods, [.trash])
+        XCTAssertEqual(byTitle["iOSApp / Pods"]?.methods, [.trash])
+
+        let tracked = try XCTUnwrap(byTitle["TrackedApp / node_modules"])
+        XCTAssertTrue(tracked.methods.isEmpty, "git-tracked artifact must not have cleanup methods")
+        XCTAssertEqual(tracked.tier, .caution)
+        XCTAssertTrue(tracked.detail.contains("要確認"))
+        XCTAssertTrue(SuggestionEngine.make([tracked], staleDays: 90, running: .empty).isEmpty)
     }
 }
 

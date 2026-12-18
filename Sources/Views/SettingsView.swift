@@ -92,6 +92,17 @@ struct SettingsView: View {
 
             if preferences.autoCleanEnabled {
                 let safeRules = rules.filter { $0.tier == .safe }
+                HStack(spacing: 8) {
+                    Button("すべてオン") {
+                        preferences.autoCleanRuleIDs = Set(safeRules.map(\.id))
+                    }
+                    Button("すべてオフ") {
+                        preferences.autoCleanRuleIDs = []
+                    }
+                    Spacer()
+                }
+                .controlSize(.small)
+
                 ForEach(safeRules) { rule in
                     Toggle(isOn: binding(forAutoCleanRule: rule.id)) {
                         Text("\(rule.tool) · \(rule.detail ?? rule.id)")

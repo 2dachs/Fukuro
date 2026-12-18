@@ -109,7 +109,7 @@ struct PopoverView: View {
 
                 Spacer()
 
-                Text("最終: \(viewModel.selectedTab == .aiCache ? viewModel.aiLastScanDateText : viewModel.lastScanDateText)")
+                Text(activeScanStatusText)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -144,6 +144,13 @@ struct PopoverView: View {
         }
         .padding(12)
         .frame(width: popoverWidth)
+    }
+
+    private var activeScanStatusText: String {
+        if viewModel.selectedTab == .aiCache {
+            return viewModel.isScanningAI ? "スキャン中…（途中結果）" : "最終: \(viewModel.aiLastScanDateText)"
+        }
+        return viewModel.isScanning ? "スキャン中…（途中結果）" : "最終: \(viewModel.lastScanDateText)"
     }
 
     private var scanProgressText: String {
