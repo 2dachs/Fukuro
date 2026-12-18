@@ -13,13 +13,13 @@ Claude Code・Codex・Cursor・Ollama・Hugging Face・npm・Homebrew などの�
 
 ## スクリーンショット
 
-<!-- OSS 公開前に実機で以下の 3 枚を追加予定:
-  1. ポップオーバー（AI キャッシュタブ）
-  2. おすすめカード
-  3. 確認シート（部分整理の期間フィルタ含む）
+<!-- 実機で以下の 3 枚を撮影して docs/screenshots/ に配置し、コメントを外して公開:
+![ポップオーバー（AI キャッシュタブ）](docs/screenshots/popover.png)
+![おすすめカード](docs/screenshots/suggestions.png)
+![確認シート（部分整理の期間フィルタ）](docs/screenshots/confirm-sheet.png)
 -->
 
-_公開前にスクリーンショット（ポップオーバー・おすすめカード・確認シート）を追加予定です。_
+_公開前に実機スクリーンショット 3 枚（ポップオーバー・おすすめカード・確認シート）を `docs/screenshots/` に追加予定です。_
 
 ---
 
@@ -83,16 +83,17 @@ Fukuro は「消し方の慎重さ」を最優先に設計しています。
 
 ## 軽量・ミニマルの予算と実測値
 
-| 項目 | 目標・原則 | 実測値（計測方法） |
+| 項目 | 目標・原則 | 実測値（Apple Silicon / Release ビルド） |
 |---|---|---|
-| 外部依存 | ゼロ | 0（Swift / AppKit / SwiftUI のみ） |
-| アプリ本体サイズ | 10 MB 未満 | 約 6.7 MB（Release ビルド） |
-| 常駐メモリ（物理フットプリント） | 起動後・アイドル時ともに軽量を維持 | `make measure` で実測（※公開前に最終値を記載） |
-| アイドル時 CPU | ほぼ 0% | 実測予定（※公開前に最終値を記載） |
-| スキャン時間（AI キャッシュ） | キャンセル可能・結果キャッシュあり | `make measure` で実測（※公開前に最終値を記載） |
+| 外部依存 | ゼロ | **0**（Swift / AppKit / SwiftUI のみ） |
+| アプリ本体サイズ | 10 MB 未満 | **6.7 MB** |
+| 常駐メモリ（起動直後） | 軽量を維持 | 物理フットプリント **15 MB**（ピーク 15 MB） |
+| 常駐メモリ（AI キャッシュスキャン直後） | 軽量を維持 | 物理フットプリント **20 MB**（ピーク 43 MB） |
+| 常駐メモリ（ポップオーバー表示後 / アイドル） | 軽量を維持 | 物理フットプリント **75 MB**（ピーク 101 MB） |
+| スキャン時間（AI キャッシュ＋未分類探索） | キャンセル可能・結果キャッシュあり | **13.2 秒**（実機データ環境） |
 | バックグラウンド I/O | AI キャッシュのみ（最短 1 日 1 回）。ホーム全体スキャンは手動のみ | 達成 |
 
-メモリ・スキャン時間の計測コマンド:
+※ 計測は `make measure`（`footprint -p` による 5 フェーズ計測）で再現できます。環境内のキャッシュ量・ファイル数によってスキャン時間やメモリ使用量は前後します。
 
 ```bash
 make measure
@@ -132,9 +133,28 @@ make install
 make test
 ```
 
-### Gatekeeper / quarantine について
+### Gatekeeper / Developer ID 署名・公証について
 
-ローカルで `make build` したアプリをその場で起動する場合、Gatekeeper の警告は原則出ません。将来的な配布ビルドでは Developer ID 署名と公証を行う予定です。
+ローカルで `make build` したアプリをその場で起動する場合、Gatekeeper の警告は原則出ません。
+
+配布用ビルドを Developer ID で署名・Apple 公証し、配布用 ZIP（＋SHA-256）を作成する場合は [scripts/sign_and_notarize.sh](scripts/sign_and_notarize.sh) を使用します。
+
+```bash
+# 1. 初回のみ: notarytool 用の Keychain プロファイルを登録
+xcrun notarytool store-credentials "fukuro-notary" \
+  --apple-id "<APPLE_ID>" \
+  --team-id "<TEAM_ID>" \
+  --password "<APP_SPECIFIC_PASSWORD>"
+
+# 2. Release ビルド → Developer ID 署名 → 公証 → ステープル → dist/Fukuro-<version>.zip 生成
+DEVELOPER_ID_APP="Developer ID Application: <Your Name> (<TEAM_ID>)" \
+NOTARY_PROFILE="fukuro-notary" \
+  make notarize
+
+# 署名と検証のみ（Apple へ送信しないローカル確認）
+DEVELOPER_ID_APP="Developer ID Application: <Your Name> (<TEAM_ID>)" \
+  bash scripts/sign_and_notarize.sh --skip-notarize
+```
 
 ---
 

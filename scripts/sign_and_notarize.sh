@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Developer ID code signing, Apple notarization, stapling, and release ZIP packaging for Fukuro.
+#
+# Required environment variables:
+#   DEVELOPER_ID_APP : Signing identity name, e.g. "Developer ID Application: Example Name (TEAMID)"
+#   NOTARY_PROFILE   : Keychain profile name registered via `xcrun notarytool store-credentials`
+#                      (not required when --skip-notarize is passed)
+#
+# Optional environment variables:
+#   APP_PATH         : Path to Release Fukuro.app (default: build/Build/Products/Release/Fukuro.app)
+#   DIST_DIR         : Output directory for release archive (default: dist)
+#   VERSION          : Archive version suffix (default: CFBundleShortVersionString from Info.plist)
+#
+# Usage:
+#   DEVELOPER_ID_APP="Developer ID Application: ..." NOTARY_PROFILE="fukuro-notary" \
+#     bash scripts/sign_and_notarize.sh
+#
+#   # Local sign + verification dry-run without uploading to Apple:
+#   DEVELOPER_ID_APP="Developer ID Application: ..." \
+#     bash scripts/sign_and_notarize.sh --skip-notarize
+
+SKIP_NOTARIZE=0
+for arg in "$@"; do
+    case "$arg" in
+        --skip-notarize)
+            SKIP_NOTARIZE=1
+            ;;
+        -h|--help)
+            sed -n '3,24p' "$0" | sed 's/^# \{0,1\}//'
+            exit 0
+            ;;
+        *)
+            echo "Unknown option: $arg" >&2
+            exit 1
+            ;;
+    esac
+done
+
+APP_PATH="${APP_PATH:-build/Build/Products/Release/Fukuro.app}"
+DIST_DIR="${DIST_DIR:-dist}"
+
+if [[ ! -d "$APP_PATH" ]]; then
+    echo "Error: Release app bundle not found at '$APP_PATH'. Run 'make build' first." >&2
+    exit 1
+fi
+
+if [[ -z "${DEVELOPER_ID_APP:-}" ]]; then
+    echo "Error: DEVELOPER_ID_APP is not set." >&2
+    echo "Available signing identities:" >&2
+    security find-identity -v -p codesigning >&2 || true
+    exit 1
+fi
+
+if [[ "$SKIP_NOTARIZE" -eq 0 && -z "${NOTARY_PROFILE:-}" ]]; then
+    echo "Error: NOTARY_PROFILE is not set." >&2
+    echo "Create one with: xcrun notarytool store-credentials <profile> --apple-id <id> --team-id <team> --password <app-specific-password>" >&2
+    exit 1
+fi
+
+INFO_PLIST="$APP_PATH/Contents/Info.plist"
+VERSION="${VERSION:-$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$INFO_PLIST" 2>/dev/null || echo "1.0")}"
+mkdir -p "$DIST_DIR"
+
+SUBMIT_ZIP="$DIST_DIR/Fukuro-${VERSION}-submit.zip"
+FINAL_ZIP="$DIST_DIR/Fukuro-${VERSION}.zip"
+
+echo "==> Signing $APP_PATH with Hardened Runtime..."
+codesign \
+    --force \
+    --deep \
+    --options runtime \
+    --timestamp \
+    --sign "$DEVELOPER_ID_APP" \
+    "$APP_PATH"
+
+echo "==> Verifying code signature..."
+codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+
+if [[ "$SKIP_NOTARIZE" -eq 1 ]]; then
+    echo "==> --skip-notarize specified; packaging signed archive without notarization..."
+    rm -f "$FINAL_ZIP"
+    ditto -c -k --keepParent "$APP_PATH" "$FINAL_ZIP"
+    echo "==> Done (signed only): $FINAL_ZIP"
+    exit 0
+fi
+
+echo "==> Creating ZIP for notarization submission..."
+rm -f "$SUBMIT_ZIP" "$FINAL_ZIP"
+ditto -c -k --keepParent "$APP_PATH" "$SUBMIT_ZIP"
+
+echo "==> Submitting to Apple notary service (profile: $NOTARY_PROFILE)..."
+xcrun notarytool submit "$SUBMIT_ZIP" \
+    --keychain-profile "$NOTARY_PROFILE" \
+    --wait
+rm -f "$SUBMIT_ZIP"
+
+echo "==> Stapling notarization ticket..."
+xcrun stapler staple "$APP_PATH"
+xcrun stapler validate "$APP_PATH"
+
+echo "==> Verifying Gatekeeper assessment..."
+spctl --assess --type execute --verbose "$APP_PATH"
+
+echo "==> Packaging final notarized release archive..."
+ditto -c -k --keepParent "$APP_PATH" "$FINAL_ZIP"
+shasum -a 256 "$FINAL_ZIP" > "${FINAL_ZIP}.sha256"
+
+echo "==> Release ready:"
+echo "    Archive : $FINAL_ZIP"
+echo "    SHA-256 : $(cat "${FINAL_ZIP}.sha256")"
