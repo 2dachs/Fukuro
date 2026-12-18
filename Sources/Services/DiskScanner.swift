@@ -130,64 +130,72 @@ final class DiskScanner: @unchecked Sendable {
                     continue
                 }
 
-                for case let fileURL as URL in enumerator {
-                    try Task.checkCancellation()
-                    scannedItemCount += 1
+                while true {
+                    let finished: Bool = try autoreleasepool {
+                        for _ in 0..<256 {
+                            try Task.checkCancellation()
+                            guard let next = enumerator.nextObject() else { return true }
+                            guard let fileURL = next as? URL else { continue }
+                            scannedItemCount += 1
 
-                    if exclusions.contains(fileURL) {
-                        enumerator.skipDescendants()
-                        maybeYield(currentTopLevelName: currentTopLevelName)
-                        continue
-                    }
+                            if exclusions.contains(fileURL) {
+                                enumerator.skipDescendants()
+                                maybeYield(currentTopLevelName: currentTopLevelName)
+                                continue
+                            }
 
-                    guard let values = try? fileURL.resourceValues(forKeys: propertyKeySet) else {
-                        skippedItemCount += 1
-                        maybeYield(currentTopLevelName: currentTopLevelName)
-                        continue
-                    }
+                            guard let values = try? fileURL.resourceValues(forKeys: propertyKeySet) else {
+                                skippedItemCount += 1
+                                maybeYield(currentTopLevelName: currentTopLevelName)
+                                continue
+                            }
 
-                    if values.isSymbolicLink == true {
-                        skippedItemCount += 1
-                        maybeYield(currentTopLevelName: currentTopLevelName)
-                        continue
-                    }
+                            if values.isSymbolicLink == true {
+                                skippedItemCount += 1
+                                maybeYield(currentTopLevelName: currentTopLevelName)
+                                continue
+                            }
 
-                    if values.isDirectory == true {
-                        if values.isPackage == true {
-                            let packageSize = packageAllocatedSize(at: fileURL) ?? 0
-                            folderSize += packageSize
+                            if values.isDirectory == true {
+                                if values.isPackage == true {
+                                    let packageSize = packageAllocatedSize(at: fileURL) ?? 0
+                                    folderSize += packageSize
+                                    fileTracker.insert(
+                                        FileItem(
+                                            id: fileURL.path,
+                                            url: fileURL,
+                                            name: fileURL.lastPathComponent,
+                                            byteCount: packageSize,
+                                            isDirectory: true
+                                        )
+                                    )
+                                    enumerator.skipDescendants()
+                                }
+                                maybeYield(currentTopLevelName: currentTopLevelName)
+                                continue
+                            }
+
+                            guard let size = allocatedSize(from: values) else {
+                                skippedItemCount += 1
+                                maybeYield(currentTopLevelName: currentTopLevelName)
+                                continue
+                            }
+
+                            folderSize += size
                             fileTracker.insert(
                                 FileItem(
                                     id: fileURL.path,
                                     url: fileURL,
                                     name: fileURL.lastPathComponent,
-                                    byteCount: packageSize,
-                                    isDirectory: true
+                                    byteCount: size,
+                                    isDirectory: false
                                 )
                             )
-                            enumerator.skipDescendants()
+                            maybeYield(currentTopLevelName: currentTopLevelName)
                         }
-                        maybeYield(currentTopLevelName: currentTopLevelName)
-                        continue
+                        return false
                     }
-
-                    guard let size = allocatedSize(from: values) else {
-                        skippedItemCount += 1
-                        maybeYield(currentTopLevelName: currentTopLevelName)
-                        continue
-                    }
-
-                    folderSize += size
-                    fileTracker.insert(
-                        FileItem(
-                            id: fileURL.path,
-                            url: fileURL,
-                            name: fileURL.lastPathComponent,
-                            byteCount: size,
-                            isDirectory: false
-                        )
-                    )
-                    maybeYield(currentTopLevelName: currentTopLevelName)
+                    if finished { break }
                 }
 
                 folderTracker.insert(
@@ -247,20 +255,28 @@ final class DiskScanner: @unchecked Sendable {
         }
 
         var total: Int64 = 0
-        for case let fileURL as URL in enumerator {
-            if Task.isCancelled { break }
+        while true {
+            let finished: Bool = autoreleasepool {
+                for _ in 0..<256 {
+                    if Task.isCancelled { return true }
+                    guard let next = enumerator.nextObject() else { return true }
+                    guard let fileURL = next as? URL else { continue }
 
-            guard let values = try? fileURL.resourceValues(forKeys: propertyKeySet) else {
-                continue
-            }
+                    guard let values = try? fileURL.resourceValues(forKeys: propertyKeySet) else {
+                        continue
+                    }
 
-            if values.isDirectory == true {
-                continue
-            }
+                    if values.isDirectory == true {
+                        continue
+                    }
 
-            if let size = allocatedSize(from: values) {
-                total += size
+                    if let size = allocatedSize(from: values) {
+                        total += size
+                    }
+                }
+                return false
             }
+            if finished { break }
         }
         return total
     }

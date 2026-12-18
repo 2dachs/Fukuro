@@ -275,9 +275,11 @@ struct AppRelatedFilesFinder: Sendable {
     }
 
     private func directoryAllocatedSize(at url: URL) -> Int64? {
+        let keys: [URLResourceKey] = [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileAllocatedSizeKey]
+        let keySet = Set(keys)
         guard let enumerator = fileManager.enumerator(
             at: url,
-            includingPropertiesForKeys: [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileAllocatedSizeKey],
+            includingPropertiesForKeys: keys,
             options: []
         ) else {
             return fileAllocatedSize(at: url)
@@ -287,22 +289,26 @@ struct AppRelatedFilesFinder: Sendable {
         var counted = 0
         let limit = 50_000
 
-        for case let fileURL as URL in enumerator {
-            counted += 1
-            if counted > limit {
-                break
-            }
+        while true {
+            let finished: Bool = autoreleasepool {
+                for _ in 0..<256 {
+                    guard let next = enumerator.nextObject() else { return true }
+                    counted += 1
+                    if counted > limit { return true }
+                    guard let fileURL = next as? URL else { continue }
 
-            let values = try? fileURL.resourceValues(
-                forKeys: [.isRegularFileKey, .totalFileAllocatedSizeKey, .fileAllocatedSizeKey]
-            )
-            guard values?.isRegularFile == true else { continue }
+                    let values = try? fileURL.resourceValues(forKeys: keySet)
+                    guard values?.isRegularFile == true else { continue }
 
-            if let size = values?.totalFileAllocatedSize {
-                total += Int64(size)
-            } else if let size = values?.fileAllocatedSize {
-                total += Int64(size)
+                    if let size = values?.totalFileAllocatedSize {
+                        total += Int64(size)
+                    } else if let size = values?.fileAllocatedSize {
+                        total += Int64(size)
+                    }
+                }
+                return false
             }
+            if finished { break }
         }
 
         return total

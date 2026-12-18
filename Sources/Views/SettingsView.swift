@@ -58,7 +58,18 @@ struct SettingsView: View {
 
     private var notificationsSection: some View {
         Section("通知と警告") {
-            Toggle("容量低下・急増時にローカル通知を送る", isOn: $preferences.notificationsEnabled)
+            Toggle(
+                "容量低下・急増時にローカル通知を送る",
+                isOn: Binding(
+                    get: { preferences.notificationsEnabled },
+                    set: { isOn in
+                        preferences.notificationsEnabled = isOn
+                        if isOn {
+                            Task { await LocalNotifier.requestAuthorizationIfNeeded() }
+                        }
+                    }
+                )
+            )
             Picker("空き容量の警告しきい値", selection: $preferences.lowDiskThresholdGB) {
                 ForEach(SukimaPreferences.lowDiskThresholdOptions, id: \.self) { Text("\($0) GB 未満").tag($0) }
             }

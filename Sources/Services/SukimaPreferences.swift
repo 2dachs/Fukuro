@@ -86,11 +86,7 @@ final class SukimaPreferences: ObservableObject {
         let storedGrowth = defaults.integer(forKey: Key.dailyGrowthThresholdGB)
         self.dailyGrowthThresholdGB = Self.dailyGrowthThresholdOptions.contains(storedGrowth) ? storedGrowth : 5
 
-        if defaults.object(forKey: Key.notificationsEnabled) == nil {
-            self.notificationsEnabled = true
-        } else {
-            self.notificationsEnabled = defaults.bool(forKey: Key.notificationsEnabled)
-        }
+        self.notificationsEnabled = defaults.bool(forKey: Key.notificationsEnabled)
 
         self.autoCleanEnabled = defaults.bool(forKey: Key.autoCleanEnabled)
         self.autoCleanRuleIDs = Set(defaults.stringArray(forKey: Key.autoCleanRuleIDs) ?? [])

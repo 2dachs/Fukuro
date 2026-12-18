@@ -203,13 +203,43 @@ final class OrphanAnalyzerTests: XCTestCase {
 
         let r = rule("c", analyzer: "claude-projects", tier: .caution)
         let result = ClaudeProjectsAnalyzer().analyze(rule: r, root: root, context: AnalyzerContext(home: home))
-        let byFolder = Dictionary(uniqueKeysWithValues: result.map { ($0.url.lastPathComponent, $0) })
+        let byFolder = Dictionary(uniqueKeysWithValues: result.map { ($0.url.deletingLastPathComponent().lastPathComponent, $0) })
 
         XCTAssertEqual(byFolder[ClaudeProjectsAnalyzer.encode(gone)]?.tier, .safe)
         XCTAssertEqual(byFolder[ClaudeProjectsAnalyzer.encode(gone)]?.reason, .orphanData)
         XCTAssertEqual(byFolder[ClaudeProjectsAnalyzer.encode(alive.path)]?.tier, .caution)
         XCTAssertEqual(byFolder[ClaudeProjectsAnalyzer.encode(alive.path) + "-x"]?.tier, .caution)
         XCTAssertEqual(byFolder["no-log"]?.tier, .caution)
+    }
+
+    func testClaudeProjectsAlwaysExcludesMemoryDirectory() throws {
+        let home = try tempHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let root = home.appendingPathComponent(".claude/projects")
+        let gone = home.appendingPathComponent("deleted-proj").path
+        let goneFolder = root.appendingPathComponent(ClaudeProjectsAnalyzer.encode(gone))
+        let memoryOnlyFolder = root.appendingPathComponent("-Users-only-memory")
+
+        try putText("{\"type\":\"user\",\"cwd\":\"\(gone)\"}\n", goneFolder.appendingPathComponent("session.jsonl"))
+        try put(65_536, goneFolder.appendingPathComponent("memory/MEMORY.md"))
+        try put(65_536, memoryOnlyFolder.appendingPathComponent("memory/MEMORY.md"))
+
+        let r = rule("c", analyzer: "claude-projects", tier: .caution)
+        let result = ClaudeProjectsAnalyzer().analyze(rule: r, root: root, context: AnalyzerContext(home: home))
+
+        // Only the project with non-memory items produces a candidate; memory-only project is skipped.
+        XCTAssertEqual(result.count, 1)
+        let candidate = try XCTUnwrap(result.first)
+        XCTAssertEqual(candidate.urls.map(\.lastPathComponent), ["session.jsonl"])
+        XCTAssertFalse(candidate.urls.contains { $0.lastPathComponent == "memory" || $0.path.contains("/memory/") })
+        XCTAssertFalse(candidate.urls.contains { $0.standardizedFileURL == goneFolder.standardizedFileURL })
+        XCTAssertLessThan(candidate.reclaimableBytes, 65_536, "memory/ size must not be counted")
+
+        // Safety guard also blocks memory/ directly even when projects root is allowed.
+        let guarder = AICacheSafetyGuard(home: home, allowedRoots: [root])
+        XCTAssertFalse(guarder.canDelete(goneFolder.appendingPathComponent("memory")))
+        XCTAssertFalse(guarder.canDelete(goneFolder.appendingPathComponent("memory/MEMORY.md")))
+        XCTAssertTrue(guarder.canDelete(goneFolder.appendingPathComponent("session.jsonl")))
     }
 
     func testCwdExtraction() {
@@ -418,6 +448,8 @@ final class PreferencesAndScannerTests: XCTestCase {
         let prefs = SukimaPreferences(defaults: defaults)
         XCTAssertEqual(prefs.staleDays, 90)
         XCTAssertTrue(prefs.projectRoots.isEmpty)
+        XCTAssertFalse(prefs.notificationsEnabled)
+        XCTAssertFalse(prefs.autoCleanEnabled)
         prefs.staleDays = 30
         prefs.projectRoots = ["/Users/x/Dev"]
         prefs.disabledRuleIDs = ["a"]

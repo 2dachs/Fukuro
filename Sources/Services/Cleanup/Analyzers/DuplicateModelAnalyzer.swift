@@ -61,6 +61,7 @@ struct DuplicateModelAnalyzer: Sendable {
         var seenInodes = Set<FileIdentity>()
         var bySize: [Int64: [DuplicateModelFile]] = [:]
         let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
+        let keySet = Set(keys)
 
         for root in roots {
             guard fileManager.fileExists(atPath: root.url.path) else { continue }
@@ -71,25 +72,33 @@ struct DuplicateModelAnalyzer: Sendable {
                 errorHandler: { _, _ in true }
             ) else { continue }
 
-            for case let fileURL as URL in enumerator {
-                guard let values = try? fileURL.resourceValues(forKeys: Set(keys)),
-                      values.isSymbolicLink != true,
-                      values.isRegularFile == true,
-                      let size = values.fileSize.map(Int64.init),
-                      size >= minimumFileBytes else { continue }
+            while true {
+                let finished: Bool = autoreleasepool {
+                    for _ in 0..<256 {
+                        guard let next = enumerator.nextObject() else { return true }
+                        guard let fileURL = next as? URL else { continue }
+                        guard let values = try? fileURL.resourceValues(forKeys: keySet),
+                              values.isSymbolicLink != true,
+                              values.isRegularFile == true,
+                              let size = values.fileSize.map(Int64.init),
+                              size >= minimumFileBytes else { continue }
 
-                let standardized = fileURL.standardizedFileURL
-                if let identity = fileIdentity(at: standardized) {
-                    guard seenInodes.insert(identity).inserted else { continue }
+                        let standardized = fileURL.standardizedFileURL
+                        if let identity = fileIdentity(at: standardized) {
+                            guard seenInodes.insert(identity).inserted else { continue }
+                        }
+
+                        let file = DuplicateModelFile(
+                            url: standardized,
+                            toolName: root.toolName,
+                            displayName: displayName(for: standardized, root: root),
+                            bytes: size
+                        )
+                        bySize[size, default: []].append(file)
+                    }
+                    return false
                 }
-
-                let file = DuplicateModelFile(
-                    url: standardized,
-                    toolName: root.toolName,
-                    displayName: displayName(for: standardized, root: root),
-                    bytes: size
-                )
-                bySize[size, default: []].append(file)
+                if finished { break }
             }
         }
 
@@ -97,7 +106,7 @@ struct DuplicateModelAnalyzer: Sendable {
         for (size, files) in bySize where files.count >= 2 {
             var byHash: [String: [DuplicateModelFile]] = [:]
             for file in files {
-                guard let hash = Self.partialHash(of: file.url, fileSize: size) else { continue }
+                guard let hash = autoreleasepool(invoking: { Self.partialHash(of: file.url, fileSize: size) }) else { continue }
                 byHash[hash, default: []].append(file)
             }
 
