@@ -1,0 +1,65 @@
+name: ルール追加要望
+description: AI ツール・開発ツールの新しいキャッシュルールを提案する
+title: "[Rule] "
+labels: ["rule-request"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        新しいキャッシュルールの追加要望ありがとうございます。
+        安全性を判断するため、対象パスと「消してよい根拠」をできるだけ具体的にご記入ください。
+
+  - type: input
+    id: tool
+    attributes:
+      label: 対象ツール名
+      placeholder: "例: Cursor / uv / LM Studio"
+    validations:
+      required: true
+
+  - type: textarea
+    id: paths
+    attributes:
+      label: 対象パス
+      description: 削除対象となるディレクトリまたはファイルのパス（複数可）
+      placeholder: |
+        ~/Library/Caches/com.example.tool
+        ~/.example/cache
+    validations:
+      required: true
+
+  - type: dropdown
+    id: tier
+    attributes:
+      label: 想定する安全性ティア
+      options:
+        - "安全（自動で再生成され、ユーザーデータを含まない）"
+        - "再DL可（モデル・依存など、時間はかかるが復旧できる）"
+        - "履歴注意（会話履歴や作業状態など、失われる情報がある）"
+        - "わからない（相談したい）"
+    validations:
+      required: true
+
+  - type: textarea
+    id: rationale
+    attributes:
+      label: 消してよい根拠
+      description: 削除しても問題ない理由（自動再生成の有無、設定や履歴が含まれない確認結果、公式ドキュメントの記載など）
+    validations:
+      required: true
+
+  - type: input
+    id: official_command
+    attributes:
+      label: 公式のクリーンコマンド（あれば）
+      placeholder: "例: npm cache clean --force"
+    validations:
+      required: false
+
+  - type: input
+    id: verified_env
+    attributes:
+      label: 確認日・確認環境
+      placeholder: "例: 2026-12 / macOS 15.x / ツール v1.2.3"
+    validations:
+      required: true

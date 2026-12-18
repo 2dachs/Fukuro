@@ -1,0 +1,51 @@
+name: 不具合報告
+description: バグや意図しない動作を報告する
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **重要**: 意図しないファイル削除や保護パスの誤検出など、データ損失につながる問題の場合は、公開 Issue ではなく `SECURITY.md` の手順で非公開にご報告ください。
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: 発生している問題
+      description: 何が起きたかを簡潔にご記入ください。
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 再現手順
+      placeholder: |
+        1. メニューバーからポップオーバーを開く
+        2. 「AI キャッシュ」タブを表示する
+        3. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期待する動作
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: 環境
+      placeholder: "例: macOS 15.2 (Apple Silicon) / Fukuro main (eab07b6)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 補足情報（エラー表示・ログ等）
+      description: 個人情報や機密パスはマスクしてご記入ください。
+    validations:
+      required: false

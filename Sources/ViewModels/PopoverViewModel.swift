@@ -165,12 +165,7 @@ final class PopoverViewModel: ObservableObject {
     }
 
     var safeCandidates: [CleanupCandidate] {
-        candidates.filter {
-            $0.tier == .safe
-                && !$0.methods.isEmpty
-                && $0.reason != .devArtifact
-                && $0.reason != .staleWorktree
-        }
+        candidates.filter(\.isEligibleForSafeReclaim)
     }
 
     var safeReclaimableBytes: Int64 {
@@ -461,7 +456,7 @@ final class PopoverViewModel: ObservableObject {
             totalDiskBytes: volumeInfo?.totalCapacity
         )
         growthSummary = historyStore.weeklyGrowth()
-        let safeBytes = found.filter { $0.tier == .safe }.reduce(Int64(0)) { $0 + $1.reclaimableBytes }
+        let safeBytes = found.filter(\.isEligibleForSafeReclaim).reduce(Int64(0)) { $0 + $1.reclaimableBytes }
         refreshAlerts(safeReclaimableBytes: safeBytes, notify: notify)
     }
 
