@@ -60,10 +60,9 @@ final class TrashLedger: @unchecked Sendable {
         self.fileManager = fileManager
     }
 
-    static func makeDefault() -> TrashLedger {
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        return TrashLedger(
-            fileURL: home.appendingPathComponent("Library/Application Support/Sukima/trash-ledger.json"),
+    static func makeDefault(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> TrashLedger {
+        TrashLedger(
+            fileURL: AppSupportStorage.resolveFileURL(named: AppSupportStorage.trashLedgerFilename, home: home),
             trashDirectory: home.appendingPathComponent(".Trash")
         )
     }

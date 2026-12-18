@@ -35,19 +35,33 @@ struct StagedBatchResult: Sendable {
 }
 
 /// Assembles file-level partial cleanup items into a single staging folder under
-/// `~/Library/Application Support/Sukima/staging/` before moving that folder to Trash,
+/// `~/Library/Application Support/Fukuro/staging/` before moving that folder to Trash,
 /// preserving relative paths and a `manifest.json` for manual restoration or crash recovery.
+/// Crash recovery (`pendingBatches`) also inspects legacy `~/Library/Application Support/Sukima/staging/`.
 struct BatchTrashStaging: Sendable {
     let home: URL
     let stagingRoot: URL
+    let legacyStagingRoot: URL?
 
     init(
         home: URL = FileManager.default.homeDirectoryForCurrentUser,
-        stagingRoot: URL? = nil
+        stagingRoot: URL? = nil,
+        legacyStagingRoot: URL? = nil
     ) {
-        self.home = home.standardizedFileURL
-        self.stagingRoot = (stagingRoot ?? home.appendingPathComponent("Library/Application Support/Sukima/staging", isDirectory: true))
-            .standardizedFileURL
+        let normalizedHome = home.standardizedFileURL
+        self.home = normalizedHome
+        let resolvedPrimary = (stagingRoot ?? AppSupportStorage.stagingDirectory(home: normalizedHome)).standardizedFileURL
+        self.stagingRoot = resolvedPrimary
+
+        let resolvedLegacy: URL?
+        if let legacyStagingRoot {
+            resolvedLegacy = legacyStagingRoot.standardizedFileURL
+        } else if stagingRoot == nil {
+            resolvedLegacy = AppSupportStorage.legacyStagingDirectory(home: normalizedHome).standardizedFileURL
+        } else {
+            resolvedLegacy = nil
+        }
+        self.legacyStagingRoot = resolvedLegacy == resolvedPrimary ? nil : resolvedLegacy
     }
 
     func stage(
@@ -174,21 +188,32 @@ struct BatchTrashStaging: Sendable {
     // MARK: - Crash recovery
 
     func pendingBatches() -> [PendingStagingBatch] {
-        let fm = FileManager.default
-        guard let children = try? fm.contentsOfDirectory(at: stagingRoot, includingPropertiesForKeys: nil, options: []) else {
-            return []
+        var roots = [stagingRoot]
+        if let legacyStagingRoot {
+            roots.append(legacyStagingRoot)
         }
+
+        let fm = FileManager.default
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
 
-        return children
-            .filter { $0.lastPathComponent != ".DS_Store" && AnalyzerSupport.isDirectory($0) }
-            .sorted { $0.lastPathComponent < $1.lastPathComponent }
-            .map { dir in
-                let manifestURL = dir.appendingPathComponent("manifest.json")
-                let manifest = (try? Data(contentsOf: manifestURL)).flatMap { try? decoder.decode(StagingBatchManifest.self, from: $0) }
-                return PendingStagingBatch(directoryURL: dir.standardizedFileURL, manifest: manifest)
+        var seen = Set<String>()
+        var batches: [PendingStagingBatch] = []
+
+        for root in roots {
+            guard let children = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil, options: []) else {
+                continue
             }
+            for dir in children where dir.lastPathComponent != ".DS_Store" && AnalyzerSupport.isDirectory(dir) {
+                let normalized = dir.standardizedFileURL
+                guard seen.insert(normalized.path).inserted else { continue }
+                let manifestURL = normalized.appendingPathComponent("manifest.json")
+                let manifest = (try? Data(contentsOf: manifestURL)).flatMap { try? decoder.decode(StagingBatchManifest.self, from: $0) }
+                batches.append(PendingStagingBatch(directoryURL: normalized, manifest: manifest))
+            }
+        }
+
+        return batches.sorted { $0.directoryURL.lastPathComponent < $1.directoryURL.lastPathComponent }
     }
 
     /// Restores every item in a leftover staging batch back to its original absolute path.
@@ -249,7 +274,7 @@ struct BatchTrashStaging: Sendable {
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyyMMdd-HHmmss"
         let shortID = String(UUID().uuidString.prefix(8))
-        return "sukima-batch-\(formatter.string(from: now))-\(shortID)"
+        return "fukuro-batch-\(formatter.string(from: now))-\(shortID)"
     }
 
     private static func relativePath(of url: URL, home: URL, fallbackIndex: Int) -> String {

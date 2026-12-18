@@ -103,7 +103,7 @@ enum RulePackLoader {
     }
 
     static func defaultUserRulesURL(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
-        home.standardizedFileURL.appendingPathComponent("Library/Application Support/Sukima/rules.json")
+        AppSupportStorage.resolveFileURL(named: AppSupportStorage.rulesFilename, home: home)
     }
 
     static func loadDefault(home: URL, bundle: Bundle = .main, userRulesURL: URL? = nil) -> [CleanupRule] {
