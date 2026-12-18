@@ -17,7 +17,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     private var alertCancellable: AnyCancellable?
 
     override init() {
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         popover = NSPopover()
         let viewModel = PopoverViewModel()
         self.viewModel = viewModel

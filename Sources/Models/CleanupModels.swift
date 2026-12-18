@@ -178,6 +178,15 @@ struct CleanupCandidate: Identifiable, Sendable, Hashable {
 
     var supportsAgeFilter: Bool { !units.isEmpty }
 
+    /// Whether this candidate counts toward safe bulk cleanup, auto-clean, and safe reclaimable totals.
+    /// Excludes dev artifacts, stale worktrees, and candidates without a runnable cleanup method.
+    var isEligibleForSafeReclaim: Bool {
+        tier == .safe
+            && !methods.isEmpty
+            && reason != .devArtifact
+            && reason != .staleWorktree
+    }
+
     func filteredUnits(for bucket: AgeFilterBucket, now: Date = Date()) -> [CleanupUnit] {
         guard !units.isEmpty else { return [] }
         guard let cutoff = bucket.cutoffDate(now: now) else { return units }
@@ -237,7 +246,7 @@ struct CleanupPlanItem: Identifiable, Sendable, Hashable {
     }
 
     var isSelectedByDefault: Bool {
-        method != nil && candidate.tier == .safe && !isHostRunning
+        method != nil && candidate.isEligibleForSafeReclaim && !isHostRunning
     }
 
     var warning: String? {

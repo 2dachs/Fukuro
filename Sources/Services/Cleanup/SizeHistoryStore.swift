@@ -126,7 +126,7 @@ final class SizeHistoryStore: @unchecked Sendable {
         for candidate in candidates {
             bytesByRule[candidate.ruleID, default: 0] += candidate.reclaimableBytes
             toolByRule[candidate.ruleID] = candidate.toolName
-            if candidate.tier == .safe {
+            if candidate.isEligibleForSafeReclaim {
                 safeBytes += candidate.reclaimableBytes
             }
         }

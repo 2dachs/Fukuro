@@ -173,6 +173,175 @@ final class SizeHistoryStoreTests: XCTestCase {
 
         XCTAssertEqual(store.allSnapshots.count, SizeHistoryStore.maxSnapshotCount)
     }
+
+    func testSafeReclaimableBytesExcludesDevArtifactsWorktreesAndMethodlessCandidates() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let gb = AlertThresholds.gigabyte
+        let dummyURL = dir.appendingPathComponent("item")
+        let candidates = [
+            CleanupCandidate(
+                id: "safe-cache",
+                ruleID: "npm.cache",
+                toolName: "npm",
+                title: "npm キャッシュ",
+                detail: "",
+                category: .devRuntime,
+                tier: .safe,
+                urls: [dummyURL],
+                reclaimableBytes: 4 * gb,
+                lastUsed: nil,
+                methods: [.trash],
+                hostProcess: nil,
+                reason: .cache
+            ),
+            CleanupCandidate(
+                id: "safe-methodless",
+                ruleID: "readonly.cache",
+                toolName: "ReadOnly",
+                title: "整理不可キャッシュ",
+                detail: "",
+                category: .devRuntime,
+                tier: .safe,
+                urls: [dummyURL],
+                reclaimableBytes: 8 * gb,
+                lastUsed: nil,
+                methods: [],
+                hostProcess: nil,
+                reason: .cache
+            ),
+            CleanupCandidate(
+                id: "safe-artifact",
+                ruleID: "dev-artifacts",
+                toolName: "プロジェクト",
+                title: "app / node_modules",
+                detail: "",
+                category: .devRuntime,
+                tier: .safe,
+                urls: [dummyURL],
+                reclaimableBytes: 8 * gb,
+                lastUsed: nil,
+                methods: [.trash],
+                hostProcess: nil,
+                reason: .devArtifact
+            ),
+            CleanupCandidate(
+                id: "safe-worktree",
+                ruleID: "git.worktrees",
+                toolName: "git",
+                title: "repo / wt",
+                detail: "",
+                category: .devRuntime,
+                tier: .safe,
+                urls: [dummyURL],
+                reclaimableBytes: 8 * gb,
+                lastUsed: nil,
+                methods: [.trash],
+                hostProcess: nil,
+                reason: .staleWorktree
+            ),
+        ]
+
+        let store = SizeHistoryStore(fileURL: dir.appendingPathComponent("history.json"))
+        store.record(candidates: candidates, availableDiskBytes: 200 * gb, totalDiskBytes: 500 * gb)
+        XCTAssertEqual(store.allSnapshots.last?.safeReclaimableBytes, 4 * gb)
+
+        let planItems = CleanupPlanner(runner: StubAutoRunner()).plan(candidates, running: .empty)
+        let defaultSelectedIDs = planItems.filter(\.isSelectedByDefault).map(\.id)
+        XCTAssertEqual(defaultSelectedIDs, ["safe-cache"])
+    }
+
+    @MainActor
+    func testPopoverViewModelSafeReclaimableAlertUsesUnifiedEligibility() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let gb = AlertThresholds.gigabyte
+        let dummyURL = dir.appendingPathComponent("item")
+        let candidates = [
+            CleanupCandidate(
+                id: "safe-cache",
+                ruleID: "npm.cache",
+                toolName: "npm",
+                title: "npm キャッシュ",
+                detail: "",
+                category: .devRuntime,
+                tier: .safe,
+                urls: [dummyURL],
+                reclaimableBytes: 4 * gb,
+                lastUsed: nil,
+                methods: [.trash],
+                hostProcess: nil,
+                reason: .cache
+            ),
+            CleanupCandidate(
+                id: "safe-artifact",
+                ruleID: "dev-artifacts",
+                toolName: "プロジェクト",
+                title: "app / node_modules",
+                detail: "",
+                category: .devRuntime,
+                tier: .safe,
+                urls: [dummyURL],
+                reclaimableBytes: 12 * gb,
+                lastUsed: nil,
+                methods: [.trash],
+                hostProcess: nil,
+                reason: .devArtifact
+            ),
+            CleanupCandidate(
+                id: "safe-methodless",
+                ruleID: "readonly.cache",
+                toolName: "ReadOnly",
+                title: "整理不可キャッシュ",
+                detail: "",
+                category: .devRuntime,
+                tier: .safe,
+                urls: [dummyURL],
+                reclaimableBytes: 12 * gb,
+                lastUsed: nil,
+                methods: [],
+                hostProcess: nil,
+                reason: .cache
+            ),
+        ]
+
+        let suiteName = "fukuro-test-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let historyStore = SizeHistoryStore(fileURL: dir.appendingPathComponent("history.json"))
+        let viewModel = PopoverViewModel(
+            preferences: FukuroPreferences(defaults: defaults),
+            ledger: TrashLedger(
+                fileURL: dir.appendingPathComponent("ledger.json"),
+                trashDirectory: dir.appendingPathComponent("trash", isDirectory: true)
+            ),
+            runner: StubAutoRunner(),
+            aiScanProvider: { _ in
+                AsyncStream { continuation in
+                    for c in candidates { continuation.yield(c) }
+                    continuation.finish()
+                }
+            },
+            runningSnapshotProvider: { .empty },
+            historyStore: historyStore,
+            autoCleanupLogStore: AutoCleanupLogStore(fileURL: dir.appendingPathComponent("auto-log.json")),
+            unknownCacheProvider: { _ in [] },
+            duplicateModelProvider: { [] }
+        )
+
+        viewModel.startAIScan()
+        await viewModel.waitForAIScanAndDiscovery()
+
+        XCTAssertEqual(viewModel.safeReclaimableBytes, 4 * gb)
+        XCTAssertEqual(historyStore.allSnapshots.last?.safeReclaimableBytes, 4 * gb)
+        XCTAssertFalse(
+            viewModel.activeAlerts.contains { $0.kind == MonitorAlert.Kind.safeReclaimable },
+            "dev artifacts and methodless candidates must not trigger the 10 GB safeReclaimable alert"
+        )
+    }
 }
 
 // MARK: - AlertEvaluator (Hysteresis, Suppression, Re-trigger) & BackgroundMonitor
