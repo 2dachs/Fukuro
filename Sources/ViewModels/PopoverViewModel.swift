@@ -33,8 +33,9 @@ final class PopoverViewModel: ObservableObject {
     @Published private(set) var activeAlerts: [MonitorAlert] = []
     @Published private(set) var autoCleanupLogs: [AutoCleanupLogEntry] = []
     @Published private(set) var autoCleanupLogSummaries: [AutoCleanupLogSummary] = []
+    @Published var owlGuideText: String?
 
-    let preferences: SukimaPreferences
+    let preferences: FukuroPreferences
 
     var onDeleteRequested: ((FileItem) -> Void)?
     var onCleanupRequested: (([CleanupPlanItem], _ preselectAll: Bool) -> Void)?
@@ -78,7 +79,7 @@ final class PopoverViewModel: ObservableObject {
 
     init(
         trashService: any TrashRecycling = TrashService(),
-        preferences: SukimaPreferences? = nil,
+        preferences: FukuroPreferences? = nil,
         ledger: TrashLedger = .makeDefault(),
         runner: any ToolCommandRunning = ToolCommandRunner(),
         executor: (any CleanupExecuting)? = nil,
@@ -91,7 +92,7 @@ final class PopoverViewModel: ObservableObject {
         duplicateModelProvider: (@Sendable () -> [DuplicateModelGroup])? = nil
     ) {
         self.trashService = trashService
-        self.preferences = preferences ?? SukimaPreferences()
+        self.preferences = preferences ?? FukuroPreferences()
         self.ledger = ledger
         self.runner = runner
         self.planner = CleanupPlanner(runner: runner)
@@ -189,7 +190,7 @@ final class PopoverViewModel: ObservableObject {
     }
 
     var canPurgeLedger: Bool {
-        preferences.allowPurgingSukimaTrash && ledgerBytes > 0
+        preferences.allowPurgingFukuroTrash && ledgerBytes > 0
     }
 
     func isHostRunning(_ candidate: CleanupCandidate) -> Bool {
@@ -541,14 +542,14 @@ final class PopoverViewModel: ObservableObject {
     }
 
     func requestPurgeLedger() {
-        guard preferences.allowPurgingSukimaTrash, ledgerBytes > 0, !isAIInteractionLocked else { return }
+        guard preferences.allowPurgingFukuroTrash, ledgerBytes > 0, !isAIInteractionLocked else { return }
         isAwaitingCleanupConfirmation = true
         onPurgeLedgerRequested?(ledgerBytes)
     }
 
     func confirmPurgeLedger() async {
         isAwaitingCleanupConfirmation = false
-        guard preferences.allowPurgingSukimaTrash else { return }
+        guard preferences.allowPurgingFukuroTrash else { return }
 
         isCleaning = true
         let ledger = self.ledger
@@ -646,6 +647,14 @@ final class PopoverViewModel: ObservableObject {
 
     func performOpenLoginItemsSettings() {
         launchAtLogin.openSystemSettings()
+    }
+
+    func setOwlGuide(_ text: String, active: Bool) {
+        if active {
+            owlGuideText = text
+        } else if owlGuideText == text {
+            owlGuideText = nil
+        }
     }
 
     func quit() {

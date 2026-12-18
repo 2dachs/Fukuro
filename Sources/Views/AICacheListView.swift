@@ -30,7 +30,8 @@ struct AICacheListView: View {
                         staleDays: viewModel.preferences.staleDays,
                         isLocked: viewModel.isAIInteractionLocked,
                         onClean: { viewModel.requestCleanup([candidate]) },
-                        onReveal: { NSWorkspace.shared.activateFileViewerSelecting([candidate.url]) }
+                        onReveal: { NSWorkspace.shared.activateFileViewerSelecting([candidate.url]) },
+                        onGuideHover: { text, active in viewModel.setOwlGuide(text, active: active) }
                     )
                 }
             }
@@ -103,6 +104,7 @@ struct AICacheListView: View {
                 title: "安全なキャッシュを整理…",
                 isEnabled: !viewModel.isAIInteractionLocked && !viewModel.candidates.isEmpty,
                 isDestructive: false,
+                onHoverChange: { viewModel.setOwlGuide("初期状態では「安全」ティアだけ選ばれるよ。実行前に必ず確認画面が出るから安心だよ", active: $0) },
                 action: { viewModel.requestCleanup(viewModel.candidates) }
             )
             .frame(width: 168, height: 24)
@@ -166,6 +168,7 @@ struct AICacheListView: View {
                             title: "ルールに追加",
                             isEnabled: !viewModel.isAIInteractionLocked,
                             isDestructive: false,
+                            onHoverChange: { viewModel.setOwlGuide("このキャッシュをユーザールールに追加して、整理対象にできるよ（最初は「履歴注意」扱い）", active: $0) },
                             action: { viewModel.approveUnknownCache(item) }
                         )
                         .frame(width: 84, height: 22)
@@ -173,6 +176,7 @@ struct AICacheListView: View {
                             title: "非表示",
                             isEnabled: true,
                             isDestructive: false,
+                            onHoverChange: { viewModel.setOwlGuide("このフォルダは未分類リストから隠すよ（ファイル自体は消さないよ）", active: $0) },
                             action: { viewModel.ignoreUnknownCache(item) }
                         )
                         .frame(width: 48, height: 22)
@@ -194,6 +198,7 @@ struct AICacheListView: View {
                 Text("残すファイルを確認し、不要な方を Finder で整理できます")
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
+                    .onHover { viewModel.setOwlGuide("同じモデルファイルが別ツールに重複しているよ。片方を整理すると容量が空くよ", active: $0) }
                 ForEach(viewModel.duplicateModelGroups.prefix(4)) { group in
                     VStack(alignment: .leading, spacing: 2) {
                         Text("\(ByteFormat.string(from: group.fileSize)) × \(group.files.count) 件")
@@ -231,11 +236,38 @@ private struct AICacheRow: View {
     let isLocked: Bool
     let onClean: () -> Void
     let onReveal: () -> Void
+    var onGuideHover: ((String, Bool) -> Void)?
 
     @State private var isHovered = false
 
+    private var owlGuide: String {
+        if candidate.methods.isEmpty {
+            return "git 管理中や未コミット変更があるため Fukuro からは消さないよ。Finder で確認してね"
+        }
+        if isHostRunning {
+            return "\(candidate.toolName) が実行中だよ。終了してから整理すると安心だよ"
+        }
+        switch candidate.tier {
+        case .safe:
+            return "自動で作り直される安全なキャッシュだよ。消してもすぐ元に戻るよ"
+        case .redownloadable:
+            return "モデルや依存フォルダだよ。消しても再ダウンロード・再インストールで戻せるよ"
+        case .caution:
+            if candidate.supportsAgeFilter {
+                return "会話履歴や作業状態だよ。確認画面で「90日以上前」など古い分だけ整理できるよ"
+            }
+            return "会話履歴や作業状態が入っているよ。必要なものが残っていないか確認してね"
+        }
+    }
+
     var body: some View {
-        HoverTrackingContainer(isHovered: $isHovered) {
+        HoverTrackingContainer(isHovered: Binding(
+            get: { isHovered },
+            set: { newValue in
+                isHovered = newValue
+                onGuideHover?(owlGuide, newValue)
+            }
+        )) {
             HStack(alignment: .center, spacing: 6) {
                 TierBadge(tier: candidate.tier)
 

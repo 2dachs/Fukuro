@@ -1,4 +1,4 @@
-name: Sukima
+name: Fukuro
 options:
   bundleIdPrefix: com.local
   deploymentTarget:
@@ -7,25 +7,27 @@ options:
 settings:
   base:
     CODE_SIGN_IDENTITY: "-"
-    PRODUCT_NAME: Sukima
+    PRODUCT_NAME: Fukuro
     SWIFT_VERSION: "5.0"
     MACOSX_DEPLOYMENT_TARGET: "14.0"
 targets:
-  Sukima:
+  Fukuro:
     type: application
     platform: macOS
     sources:
       - path: Sources
       - path: Resources/RulePacks
+      - path: Resources/Assets.xcassets
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.local.sukima
         INFOPLIST_FILE: Resources/Info.plist
         GENERATE_INFOPLIST_FILE: false
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
       configs:
         Debug:
           ENABLE_TESTABILITY: YES
-  SukimaTests:
+  FukuroTests:
     type: bundle.unit-test
     platform: macOS
     sources:
@@ -33,21 +35,21 @@ targets:
       - path: Resources/RulePacks
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: com.local.sukima.tests
-      PRODUCT_NAME: SukimaTests
-      PRODUCT_MODULE_NAME: SukimaTests
+      PRODUCT_NAME: FukuroTests
+      PRODUCT_MODULE_NAME: FukuroTests
       GENERATE_INFOPLIST_FILE: true
-      TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Sukima.app/Contents/MacOS/Sukima"
+      TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Fukuro.app/Contents/MacOS/Fukuro"
       BUNDLE_LOADER: "$(TEST_HOST)"
     dependencies:
-      - target: Sukima
+      - target: Fukuro
 schemes:
-  Sukima:
+  Fukuro:
     build:
       targets:
-        Sukima: all
+        Fukuro: all
     run:
       config: Debug
     test:
       config: Debug
       targets:
-        - SukimaTests
+        - FukuroTests

@@ -1,5 +1,5 @@
 import XCTest
-@testable import Sukima
+@testable import Fukuro
 
 private func makeP2TempDir() throws -> URL {
     let url = FileManager.default.temporaryDirectory

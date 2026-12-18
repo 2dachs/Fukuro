@@ -1,5 +1,5 @@
 import XCTest
-@testable import Sukima
+@testable import Fukuro
 
 private func makeTempDir(_ label: String = #function) throws -> URL {
     let dir = FileManager.default.temporaryDirectory

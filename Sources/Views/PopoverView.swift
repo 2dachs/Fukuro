@@ -13,6 +13,12 @@ struct PopoverView: View {
                 aiCacheBytes: viewModel.aiTotalBytes,
                 trashBytes: viewModel.ledgerBytes
             )
+            .onHover { isHovered in
+                viewModel.setOwlGuide(
+                    "空き容量と、Fukuro が見つけた AI キャッシュ・ゴミ箱の割合だよ",
+                    active: isHovered
+                )
+            }
 
             Picker("", selection: $viewModel.selectedTab) {
                 Text("ストレージ").tag(PopoverTab.storage)
@@ -56,7 +62,8 @@ struct PopoverView: View {
                         isInteractionLocked: viewModel.isInteractionLocked,
                         deletingItemID: viewModel.deletingItemID,
                         onRequestDelete: viewModel.requestDelete,
-                        onRevealInFinder: viewModel.revealInFinder
+                        onRevealInFinder: viewModel.revealInFinder,
+                        onGuideHover: { text, active in viewModel.setOwlGuide(text, active: active) }
                     )
 
                     Divider()
@@ -68,7 +75,8 @@ struct PopoverView: View {
                         isInteractionLocked: viewModel.isInteractionLocked,
                         deletingItemID: viewModel.deletingItemID,
                         onRequestDelete: viewModel.requestDelete,
-                        onRevealInFinder: viewModel.revealInFinder
+                        onRevealInFinder: viewModel.revealInFinder,
+                        onGuideHover: { text, active in viewModel.setOwlGuide(text, active: active) }
                     )
                 }
                 .frame(width: popoverWidth - 24)
@@ -83,6 +91,7 @@ struct PopoverView: View {
                         ? !viewModel.isAIInteractionLocked
                         : !viewModel.isInteractionLocked,
                     isDestructive: false,
+                    onHoverChange: { viewModel.setOwlGuide("今のタブの内容を最新状態に調べ直すよ", active: $0) },
                     action: viewModel.rescanActiveTab
                 )
                 .frame(width: 72, height: 24)
@@ -92,6 +101,7 @@ struct PopoverView: View {
                         title: "ゴミ箱を開く",
                         isEnabled: true,
                         isDestructive: false,
+                        onHoverChange: { viewModel.setOwlGuide("Finder でゴミ箱を開くよ。戻したいファイルはここから戻せるよ", active: $0) },
                         action: viewModel.openTrash
                     )
                     .frame(width: 84, height: 24)
@@ -102,6 +112,7 @@ struct PopoverView: View {
                         title: "ゴミ箱の \(ByteFormat.string(from: viewModel.ledgerBytes)) を完全削除",
                         isEnabled: !viewModel.isAIInteractionLocked,
                         isDestructive: true,
+                        onHoverChange: { viewModel.setOwlGuide("Fukuro がゴミ箱に入れた分だけを完全に消すよ。自分で捨てたファイルには触らないよ", active: $0) },
                         action: viewModel.requestPurgeLedger
                     )
                     .frame(width: 168, height: 24)
@@ -120,6 +131,8 @@ struct PopoverView: View {
                     .foregroundStyle(.secondary)
             }
 
+            owlGuideBar
+
             Divider()
 
             HStack {
@@ -127,6 +140,7 @@ struct PopoverView: View {
                     title: "設定…",
                     isEnabled: true,
                     isDestructive: false,
+                    onHoverChange: { viewModel.setOwlGuide("定期チェックや通知、自動クリーン、プロジェクトフォルダを設定できるよ", active: $0) },
                     action: viewModel.openSettings
                 )
                 .frame(width: 64, height: 24)
@@ -137,6 +151,7 @@ struct PopoverView: View {
                     title: "終了",
                     isEnabled: true,
                     isDestructive: false,
+                    onHoverChange: { viewModel.setOwlGuide("Fukuro をメニューバーから終了するよ", active: $0) },
                     action: viewModel.quit
                 )
                 .frame(width: 56, height: 24)
@@ -144,6 +159,40 @@ struct PopoverView: View {
         }
         .padding(12)
         .frame(width: popoverWidth)
+    }
+
+    private var owlGuideBar: some View {
+        let isActive = viewModel.owlGuideText != nil
+        let message = viewModel.owlGuideText ?? defaultOwlMessage
+        return HStack(spacing: 6) {
+            Image(nsImage: StatusBarIcon.make(hasAlert: false))
+                .renderingMode(.template)
+                .resizable()
+                .frame(width: 14, height: 14)
+                .foregroundStyle(isActive ? Color.accentColor : Color.secondary)
+            Text(message)
+                .font(.system(size: 10.5))
+                .foregroundStyle(isActive ? .primary : .secondary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(isActive ? Color.accentColor.opacity(0.09) : Color.secondary.opacity(0.06))
+        )
+    }
+
+    private var defaultOwlMessage: String {
+        if viewModel.selectedTab == .storage, viewModel.isScanning {
+            return "ホー、ホームフォルダのすきまを調べているよ…"
+        }
+        if viewModel.selectedTab == .aiCache, viewModel.isScanningAI {
+            return "ホー、AI ツールのキャッシュを探しているよ…"
+        }
+        return "気になる項目にカーソルを合わせると、ここで説明するよ"
     }
 
     private var activeScanStatusText: String {

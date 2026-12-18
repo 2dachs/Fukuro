@@ -42,7 +42,7 @@ struct PurgeResult: Equatable, Sendable {
     var failedCount: Int
 }
 
-/// Records what Sukima itself moved to the Trash, so it can be purged without
+/// Records what Fukuro itself moved to the Trash, so it can be purged without
 /// ever touching items the user trashed on their own.
 final class TrashLedger: @unchecked Sendable {
     private let fileURL: URL

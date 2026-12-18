@@ -4,7 +4,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @ObservedObject var viewModel: PopoverViewModel
-    @ObservedObject var preferences: SukimaPreferences
+    @ObservedObject var preferences: FukuroPreferences
 
     @State private var suggestions: [ProjectRootSuggestion] = []
     @State private var isLoadingSuggestions = true
@@ -51,7 +51,7 @@ struct SettingsView: View {
             }
 
             Picker("モデルを「更新なし」とみなす日数", selection: $preferences.staleDays) {
-                ForEach(SukimaPreferences.staleDayOptions, id: \.self) { Text("\($0) 日").tag($0) }
+                ForEach(FukuroPreferences.staleDayOptions, id: \.self) { Text("\($0) 日").tag($0) }
             }
         }
     }
@@ -145,8 +145,8 @@ struct SettingsView: View {
 
     private var trashSection: some View {
         Section("ゴミ箱") {
-            Toggle("Sukima がゴミ箱に入れた項目の完全削除を許可", isOn: $preferences.allowPurgingSukimaTrash)
-            Text("オンにすると、Sukima がゴミ箱へ移動した項目だけを完全に削除できます。あなた自身がゴミ箱に入れたファイルには触れません。")
+            Toggle("Fukuro がゴミ箱に入れた項目の完全削除を許可", isOn: $preferences.allowPurgingFukuroTrash)
+            Text("オンにすると、Fukuro がゴミ箱へ移動した項目だけを完全に削除できます。あなた自身がゴミ箱に入れたファイルには触れません。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

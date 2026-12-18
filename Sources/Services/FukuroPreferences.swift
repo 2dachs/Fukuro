@@ -25,7 +25,7 @@ enum BackgroundScanSchedule: String, CaseIterable, Identifiable, Sendable {
 }
 
 @MainActor
-final class SukimaPreferences: ObservableObject {
+final class FukuroPreferences: ObservableObject {
     private enum Key {
         static let allowPurging = "allowPurgingSukimaTrash"
         static let staleDays = "staleDays"
@@ -42,9 +42,9 @@ final class SukimaPreferences: ObservableObject {
 
     private let defaults: UserDefaults
 
-    /// 既定はオフ。オンのときだけ「Sukima がゴミ箱に入れた項目の完全削除」を出す。
-    @Published var allowPurgingSukimaTrash: Bool {
-        didSet { defaults.set(allowPurgingSukimaTrash, forKey: Key.allowPurging) }
+    /// 既定はオフ。オンのときだけ「Fukuro がゴミ箱に入れた項目の完全削除」を出す。
+    @Published var allowPurgingFukuroTrash: Bool {
+        didSet { defaults.set(allowPurgingFukuroTrash, forKey: Key.allowPurging) }
     }
 
     /// これ以上更新されていないモデルを「未使用」とみなす日数。
@@ -88,7 +88,7 @@ final class SukimaPreferences: ObservableObject {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        self.allowPurgingSukimaTrash = defaults.bool(forKey: Key.allowPurging)
+        self.allowPurgingFukuroTrash = defaults.bool(forKey: Key.allowPurging)
 
         let storedDays = defaults.integer(forKey: Key.staleDays)
         self.staleDays = Self.staleDayOptions.contains(storedDays) ? storedDays : 90
