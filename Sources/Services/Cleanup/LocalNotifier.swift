@@ -6,6 +6,8 @@ protocol AlertNotifying: Sendable {
 }
 
 final class LocalNotifier: NSObject, AlertNotifying, UNUserNotificationCenterDelegate, @unchecked Sendable {
+    static let alertIdentifierPrefix = "io.github.2dachs.fukuro.alert."
+
     private let lock = NSLock()
     private var onNotificationClickedHandler: (@MainActor @Sendable () -> Void)?
 
@@ -53,7 +55,7 @@ final class LocalNotifier: NSObject, AlertNotifying, UNUserNotificationCenterDel
             content.sound = .default
 
             let request = UNNotificationRequest(
-                identifier: "com.local.sukima.alert.\(alert.kind.rawValue)",
+                identifier: "\(Self.alertIdentifierPrefix)\(alert.kind.rawValue)",
                 content: content,
                 trigger: nil
             )
