@@ -197,9 +197,7 @@ struct SettingsView: View {
                 }
             }
             Button("ユーザールールのフォルダを開く") {
-                let folder = FileManager.default.homeDirectoryForCurrentUser
-                    .appendingPathComponent("Library/Application Support/Sukima", isDirectory: true)
-                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                let folder = AppSupportStorage.prepareDirectoryForUserAccess()
                 NSWorkspace.shared.open(folder)
             }
         }

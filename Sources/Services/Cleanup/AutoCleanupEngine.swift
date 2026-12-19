@@ -62,10 +62,8 @@ final class AutoCleanupLogStore: @unchecked Sendable {
         self.entries = Self.load(from: fileURL)
     }
 
-    static func makeDefault() -> AutoCleanupLogStore {
-        let dir = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Sukima", isDirectory: true)
-        return AutoCleanupLogStore(fileURL: dir.appendingPathComponent("auto-cleanup-log.json"))
+    static func makeDefault(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> AutoCleanupLogStore {
+        AutoCleanupLogStore(fileURL: AppSupportStorage.resolveFileURL(named: AppSupportStorage.autoCleanupLogFilename, home: home))
     }
 
     var allEntries: [AutoCleanupLogEntry] {
