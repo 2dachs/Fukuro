@@ -173,15 +173,18 @@ struct CleanupCandidate: Identifiable, Sendable, Hashable {
     var usesBatchTrash = false
     /// Optional root under which empty subdirectories may be cleaned after partial cleanup (never the root itself).
     var parentCleanupRoot: URL? = nil
+    /// True for whole-environment stores (e.g. Docker disk image) that Fukuro displays for guidance only and never cleans.
+    var isGuidanceOnly = false
 
     var url: URL { urls[0] }
 
     var supportsAgeFilter: Bool { !units.isEmpty }
 
     /// Whether this candidate counts toward safe bulk cleanup, auto-clean, and safe reclaimable totals.
-    /// Excludes dev artifacts, stale worktrees, and candidates without a runnable cleanup method.
+    /// Excludes guidance-only items, dev artifacts, stale worktrees, and candidates without a runnable cleanup method.
     var isEligibleForSafeReclaim: Bool {
         tier == .safe
+            && !isGuidanceOnly
             && !methods.isEmpty
             && reason != .devArtifact
             && reason != .staleWorktree

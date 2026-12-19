@@ -8,6 +8,18 @@ struct CleanupPlanner: Sendable {
     func plan(_ candidates: [CleanupCandidate], running: RunningSnapshot) -> [CleanupPlanItem] {
         candidates.map { candidate in
             let isRunning = running.matches(candidate.hostProcess)
+            if candidate.isGuidanceOnly {
+                let reason = candidate.detail.isEmpty
+                    ? "環境全体が消えるおそれがあるため Fukuro からは整理できません"
+                    : candidate.detail
+                return CleanupPlanItem(
+                    candidate: candidate,
+                    method: nil,
+                    fallback: nil,
+                    isHostRunning: isRunning,
+                    unavailableReason: reason
+                )
+            }
             let ordered = orderedMethods(for: candidate)
 
             var chosen: CleanupMethod?

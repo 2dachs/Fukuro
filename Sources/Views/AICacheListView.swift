@@ -241,6 +241,11 @@ private struct AICacheRow: View {
     @State private var isHovered = false
 
     private var owlGuide: String {
+        if candidate.isGuidanceOnly {
+            return candidate.detail.isEmpty
+                ? "環境全体が消えるおそれがあるため Fukuro からは整理しないよ。各ツールのコマンドで確認・整理してね"
+                : candidate.detail
+        }
         if candidate.methods.isEmpty {
             return "git 管理中や未コミット変更があるため Fukuro からは消さないよ。Finder で確認してね"
         }
@@ -279,6 +284,9 @@ private struct AICacheRow: View {
                             .contentShape(Rectangle())
                             .onTapGesture(perform: onReveal)
                             .help("Finderで表示")
+                        if candidate.isGuidanceOnly {
+                            Badge(text: "案内のみ", color: .secondary)
+                        }
                         if let days = candidate.daysSinceLastUsed(), candidate.isStale(thresholdDays: staleDays) {
                             Badge(text: "\(days)日更新なし", color: .secondary)
                         }
@@ -286,11 +294,19 @@ private struct AICacheRow: View {
                             Badge(text: "実行中", color: .orange)
                         }
                     }
-                    Text(secondLine)
-                        .font(.system(size: 10))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                    if candidate.isGuidanceOnly {
+                        Text(candidate.detail.isEmpty ? shortPath : candidate.detail)
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(3)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text(secondLine)
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
                 }
 
                 Spacer(minLength: 4)
@@ -300,7 +316,7 @@ private struct AICacheRow: View {
                     .foregroundStyle(isHovered ? .primary : .secondary)
                     .monospacedDigit()
 
-                if candidate.methods.isEmpty {
+                if candidate.isGuidanceOnly || candidate.methods.isEmpty {
                     AppKitActionButton(
                         title: "Finder",
                         isEnabled: true,
@@ -329,12 +345,15 @@ private struct AICacheRow: View {
         }
     }
 
-    private var secondLine: String {
-        let path = candidate.url.path.replacingOccurrences(
+    private var shortPath: String {
+        candidate.url.path.replacingOccurrences(
             of: FileManager.default.homeDirectoryForCurrentUser.path,
             with: "~"
         )
-        return candidate.detail.isEmpty ? path : "\(candidate.detail) · \(path)"
+    }
+
+    private var secondLine: String {
+        candidate.detail.isEmpty ? shortPath : "\(candidate.detail) · \(shortPath)"
     }
 }
 

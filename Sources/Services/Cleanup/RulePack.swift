@@ -34,6 +34,7 @@ struct CleanupRule: Codable, Identifiable, Hashable, Sendable {
     let disabled: Bool?
     let verified: String?
     var analyzer: String?
+    var guidanceOnly: Bool? = nil
 
     var matcher: ToolProcessMatcher? {
         guard let process else { return nil }
@@ -42,7 +43,8 @@ struct CleanupRule: Codable, Identifiable, Hashable, Sendable {
     }
 
     func cleanupMethods() -> [CleanupMethod] {
-        methods.compactMap { definition in
+        guard guidanceOnly != true else { return [] }
+        return methods.compactMap { definition in
             if let command = definition.command, !command.isEmpty {
                 // A command cleans the whole tool cache, so it only makes sense for whole directories.
                 guard granularity == .directory else { return nil }

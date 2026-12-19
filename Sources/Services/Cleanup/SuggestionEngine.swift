@@ -51,7 +51,7 @@ enum SuggestionEngine {
         var suggestions: [Suggestion] = []
         for group in groups {
             let members = candidates.filter {
-                !used.contains($0.id) && !$0.methods.isEmpty && !running.matches($0.hostProcess) && group.matches($0)
+                !used.contains($0.id) && !$0.isGuidanceOnly && !$0.methods.isEmpty && !running.matches($0.hostProcess) && group.matches($0)
             }
             guard !members.isEmpty else { continue }
             used.formUnion(members.map(\.id))

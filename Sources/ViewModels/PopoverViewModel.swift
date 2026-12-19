@@ -498,10 +498,11 @@ final class PopoverViewModel: ObservableObject {
 
     /// `preselectAll`: the user explicitly chose this group (a suggestion card), so pre-check everything runnable.
     func requestCleanup(_ selection: [CleanupCandidate], preselectAll: Bool = false) {
-        guard !isAIInteractionLocked, !selection.isEmpty else { return }
+        let actionable = selection.filter { !$0.isGuidanceOnly }
+        guard !isAIInteractionLocked, !actionable.isEmpty else { return }
         clearDeleteFeedback()
         runningSnapshot = runningSnapshotProvider()
-        let items = planner.plan(selection, running: runningSnapshot)
+        let items = planner.plan(actionable, running: runningSnapshot)
         isAwaitingCleanupConfirmation = true
         onCleanupRequested?(items, preselectAll)
     }
