@@ -26,6 +26,8 @@ enum BackgroundScanSchedule: String, CaseIterable, Identifiable, Sendable {
 
 @MainActor
 final class FukuroPreferences: ObservableObject {
+    static let legacyBundleIdentifier = "com.local.sukima"
+
     private enum Key {
         static let allowPurging = "allowPurgingSukimaTrash"
         static let staleDays = "staleDays"
@@ -36,6 +38,19 @@ final class FukuroPreferences: ObservableObject {
         static let autoCleanEnabled = "autoCleanEnabled"
         static let autoCleanRuleIDs = "autoCleanRuleIDs"
         static let ignoredUnknownCachePaths = "ignoredUnknownCachePaths"
+        static let didMigrateLegacyDefaults = "didMigrateFromLegacySukimaDefaults"
+
+        static let migratableKeys: [String] = [
+            allowPurging,
+            staleDays,
+            projectRoots,
+            disabledRuleIDs,
+            backgroundScanSchedule,
+            notificationsEnabled,
+            autoCleanEnabled,
+            autoCleanRuleIDs,
+            ignoredUnknownCachePaths,
+        ]
     }
 
     static let staleDayOptions = [30, 60, 90]
@@ -86,8 +101,44 @@ final class FukuroPreferences: ObservableObject {
         didSet { defaults.set(Array(ignoredUnknownCachePaths).sorted(), forKey: Key.ignoredUnknownCachePaths) }
     }
 
-    init(defaults: UserDefaults = .standard) {
+    /// Copies unset preference keys once from the legacy `com.local.sukima` domain into `target`.
+    /// Never overwrites keys already present in `target` and never mutates `legacy`.
+    @discardableResult
+    static func migrateFromLegacyDefaultsIfNeeded(
+        into target: UserDefaults,
+        from legacy: UserDefaults?
+    ) -> Bool {
+        guard !target.bool(forKey: Key.didMigrateLegacyDefaults) else { return false }
+        defer { target.set(true, forKey: Key.didMigrateLegacyDefaults) }
+
+        guard let legacy, legacy !== target else { return false }
+
+        var copiedAny = false
+        for key in Key.migratableKeys {
+            guard target.object(forKey: key) == nil else { continue }
+            guard let value = legacy.object(forKey: key) else { continue }
+            target.set(value, forKey: key)
+            copiedAny = true
+        }
+        return copiedAny
+    }
+
+    init(
+        defaults: UserDefaults = .standard,
+        legacyDefaults: UserDefaults? = nil
+    ) {
         self.defaults = defaults
+
+        if let explicitLegacy = legacyDefaults {
+            Self.migrateFromLegacyDefaultsIfNeeded(into: defaults, from: explicitLegacy)
+        } else if defaults === UserDefaults.standard,
+                  Bundle.main.bundleIdentifier != Self.legacyBundleIdentifier {
+            Self.migrateFromLegacyDefaultsIfNeeded(
+                into: defaults,
+                from: UserDefaults(suiteName: Self.legacyBundleIdentifier)
+            )
+        }
+
         self.allowPurgingFukuroTrash = defaults.bool(forKey: Key.allowPurging)
 
         let storedDays = defaults.integer(forKey: Key.staleDays)
