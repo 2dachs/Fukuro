@@ -5,7 +5,7 @@ BUILD_DIR := build
 APP := $(BUILD_DIR)/Build/Products/Release/Fukuro.app
 INSTALLED_APP := /Applications/Fukuro.app
 
-.PHONY: gen build run install clean test measure
+.PHONY: gen build run install clean test measure notarize
 
 gen:
 	$(XCODEGEN) generate
@@ -15,6 +15,9 @@ build: gen
 
 measure: build
 	bash scripts/measure_memory.sh
+
+notarize: build
+	bash scripts/sign_and_notarize.sh
 
 test: gen
 	xcodebuild -project $(PROJECT) -scheme $(SCHEME) -configuration Debug -derivedDataPath $(BUILD_DIR) test
