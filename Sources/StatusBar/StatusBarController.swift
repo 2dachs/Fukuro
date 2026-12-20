@@ -7,11 +7,11 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     private let statusItem: NSStatusItem
     private let popover: NSPopover
     private let viewModel: PopoverViewModel
-    private let hostingController: PopoverHostingController<PopoverView>
     private var outsideClickMonitors: [Any] = []
     private var appUninstallSheet: NSWindow?
     private var pendingDeleteAlert: NSAlert?
     private var sheetCloseObserver: NSObjectProtocol?
+    private var settingsCloseObserver: NSObjectProtocol?
     private var isPresentingDeleteConfirmation = false
     private var settingsWindow: NSWindow?
     private var alertCancellable: AnyCancellable?
@@ -21,7 +21,6 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         popover = NSPopover()
         let viewModel = PopoverViewModel()
         self.viewModel = viewModel
-        hostingController = PopoverHostingController(rootView: PopoverView(viewModel: viewModel))
         super.init()
 
         if let button = statusItem.button {
@@ -35,8 +34,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         popover.behavior = .transient
         popover.animates = true
         popover.delegate = self
-        popover.contentSize = NSSize(width: 540, height: 420)
-        popover.contentViewController = hostingController
+        popover.contentSize = NSSize(width: 540, height: 480)
 
         viewModel.onDeleteRequested = { [weak self] item in
             self?.presentDeleteConfirmation(for: item)
@@ -183,12 +181,16 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         if !popover.isShown {
             showPopover()
         } else {
-            hostingController.configurePopoverWindow()
+            configurePopoverWindow()
         }
     }
 
     private func showPopover(refreshOnAppear: Bool = true) {
         guard let button = statusItem.button else { return }
+
+        if popover.contentViewController == nil {
+            popover.contentViewController = NSHostingController(rootView: PopoverView(viewModel: viewModel))
+        }
 
         if refreshOnAppear {
             viewModel.onPopoverAppear()
@@ -198,8 +200,15 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         startOutsideClickMonitoring()
 
         DispatchQueue.main.async { [weak self] in
-            self?.hostingController.configurePopoverWindow()
+            self?.configurePopoverWindow()
         }
+    }
+
+    private func configurePopoverWindow() {
+        NSApp.activate(ignoringOtherApps: true)
+        guard let window = popover.contentViewController?.view.window else { return }
+        window.acceptsMouseMovedEvents = true
+        window.makeKeyAndOrderFront(nil)
     }
 
     func closePopover() {
@@ -211,7 +220,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     }
 
     func popoverWillShow(_ notification: Notification) {
-        hostingController.configurePopoverWindow()
+        configurePopoverWindow()
     }
 
     func popoverDidClose(_ notification: Notification) {
@@ -219,6 +228,8 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         // If the popover closed while a confirmation was up (e.g. Escape),
         // recover interaction lock and popover behavior.
         cancelPendingDeleteConfirmation()
+        // Release the SwiftUI view hierarchy while closed so resident memory stays minimal.
+        popover.contentViewController = nil
     }
 
     private func presentDeleteConfirmation(for item: FileItem) {
@@ -396,6 +407,25 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         window.title = "Fukuro 設定"
         window.isReleasedWhenClosed = false
         window.center()
+
+        if let settingsCloseObserver {
+            NotificationCenter.default.removeObserver(settingsCloseObserver)
+        }
+        settingsCloseObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification,
+            object: window,
+            queue: .main
+        ) { [weak self, weak window] _ in
+            Task { @MainActor in
+                guard let self, let window, self.settingsWindow === window else { return }
+                self.settingsWindow = nil
+                if let observer = self.settingsCloseObserver {
+                    NotificationCenter.default.removeObserver(observer)
+                    self.settingsCloseObserver = nil
+                }
+            }
+        }
+
         settingsWindow = window
         window.makeKeyAndOrderFront(nil)
     }

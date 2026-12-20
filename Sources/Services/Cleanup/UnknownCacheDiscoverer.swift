@@ -62,7 +62,7 @@ struct UnknownCacheDiscoverer: Sendable {
         }
 
         var seen = Set<String>()
-        var results: [UnknownCacheItem] = []
+        var pending: [(url: URL, name: String, parentLabel: String)] = []
 
         for item in candidates {
             let standardized = item.url.standardizedFileURL
@@ -76,17 +76,42 @@ struct UnknownCacheDiscoverer: Sendable {
                     || PathMatching.isSameOrDescendant(covered, of: standardized)
             }
             guard !isCovered else { continue }
+            pending.append((standardized, item.name, item.parentLabel))
+        }
 
-            let measurement = DirectoryMeasurer.measure(standardized, fileManager: fileManager)
-            guard measurement.bytes >= minimumBytes else { continue }
+        guard !pending.isEmpty else { return [] }
 
-            results.append(UnknownCacheItem(
-                url: standardized,
+        let lock = NSLock()
+        var results: [UnknownCacheItem] = []
+
+        let measureOne: (Int, FileManager) -> Void = { index, workerFM in
+            let item = pending[index]
+            let measurement = DirectoryMeasurer.measure(item.url, fileManager: workerFM)
+            guard measurement.bytes >= minimumBytes else { return }
+            let found = UnknownCacheItem(
+                url: item.url,
                 name: item.name,
                 parentLabel: item.parentLabel,
                 bytes: measurement.bytes,
                 lastModified: measurement.lastModified
-            ))
+            )
+            lock.withLock { results.append(found) }
+        }
+
+        if pending.count > 1 && fileManager === FileManager.default {
+            let workerCount = min(4, pending.count)
+            DispatchQueue.concurrentPerform(iterations: workerCount) { workerID in
+                let workerFM = FileManager()
+                var index = workerID
+                while index < pending.count {
+                    measureOne(index, workerFM)
+                    index += workerCount
+                }
+            }
+        } else {
+            for index in pending.indices {
+                measureOne(index, fileManager)
+            }
         }
 
         return results.sorted { $0.bytes > $1.bytes }
