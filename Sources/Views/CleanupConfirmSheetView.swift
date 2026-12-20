@@ -16,6 +16,10 @@ struct CleanupConfirmSheetView: View {
         items.contains { $0.candidate.usesBatchTrash && $0.candidate.urls.count > 1 }
     }
 
+    private var hasSelectedTrashItems: Bool {
+        selectedRunnableItems.contains { $0.method == .trash }
+    }
+
     init(
         items: [CleanupPlanItem],
         preselectAll: Bool = false,
@@ -49,8 +53,8 @@ struct CleanupConfirmSheetView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("AI・開発ツールのキャッシュを整理")
                     .font(.headline)
-                Text("公式コマンドで整理できるものはコマンドで、それ以外はゴミ箱へ移動します。初期状態では「安全」な項目だけが選択されています。")
-                    .font(.caption)
+                Text("公式コマンドがあるものはコマンドで、それ以外はゴミ箱へ移動します。初期状態では「安全」な項目だけが選択されています。")
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -85,13 +89,18 @@ struct CleanupConfirmSheetView: View {
             }
             .listStyle(.bordered)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(footerText)
-                    .font(.caption2)
+                    .font(.system(size: 11))
                     .foregroundStyle(.secondary)
+                if hasSelectedTrashItems {
+                    Text("※ ゴミ箱へ移動した項目は、ゴミ箱を空にするまで空き容量は増えません。")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
                 if hasBatchTrashItems {
                     Text("複数ファイルの項目は 1 つのフォルダにまとめてゴミ箱へ移動します（Finder の「戻す」は使えません。同梱の manifest.json で元の場所を確認できます）。")
-                        .font(.system(size: 10))
+                        .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -99,7 +108,11 @@ struct CleanupConfirmSheetView: View {
 
             HStack {
                 Spacer()
-                Button("整理する") {
+                Button("キャンセル", action: onCancel)
+                    // Esc and Enter both cancel: running the cleanup always needs an explicit click.
+                    .keyboardShortcut(.cancelAction)
+                    .keyboardShortcut(.defaultAction)
+                Button(confirmButtonTitle) {
                     let chosen: [CleanupPlanItem] = items.compactMap { item in
                         guard selectedIDs.contains(item.id) else { return nil }
                         var updated = item
@@ -112,14 +125,17 @@ struct CleanupConfirmSheetView: View {
                     onConfirm(chosen)
                 }
                 .disabled(selectedRunnableItems.isEmpty)
-                Button("キャンセル", action: onCancel)
-                    // Esc and Enter both cancel: running the cleanup always needs an explicit click.
-                    .keyboardShortcut(.cancelAction)
-                    .keyboardShortcut(.defaultAction)
             }
         }
         .padding(16)
         .frame(width: 560, height: 480)
+    }
+
+    private var confirmButtonTitle: String {
+        let selected = selectedRunnableItems
+        guard !selected.isEmpty else { return "整理する" }
+        let total = selected.reduce(Int64(0)) { $0 + effectiveBytes(for: $1) }
+        return "\(selected.count) 件・\(ByteFormat.string(from: total)) を整理"
     }
 
     private func effectiveBytes(for item: CleanupPlanItem) -> Int64 {
@@ -140,40 +156,40 @@ struct CleanupConfirmSheetView: View {
             HStack(spacing: 6) {
                 TierBadge(tier: item.candidate.tier)
                 Text("\(item.candidate.toolName) · \(item.candidate.title)")
-                    .font(.caption)
+                    .font(.system(size: 12))
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 if item.candidate.supportsAgeFilter, bytes == 0 {
                     Text("対象なし")
-                        .font(.caption2)
+                        .font(.system(size: 11))
                         .foregroundStyle(.tertiary)
                 } else {
                     Text(ByteFormat.string(from: bytes))
-                        .font(.caption2)
+                        .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                 }
             }
             HStack(spacing: 4) {
                 Text(item.methodLabel)
-                    .font(.system(size: 10, design: .monospaced))
+                    .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(.secondary)
                 if item.fallback != nil {
                     Text("（失敗時はゴミ箱へ）")
-                        .font(.system(size: 10))
+                        .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
                 if item.candidate.supportsAgeFilter, ageFilter != .all {
                     let count = item.candidate.filteredUnits(for: ageFilter).count
                     Text("（\(ageFilter.label): \(count) 件）")
-                        .font(.system(size: 10))
+                        .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
             }
             if let warning = item.warning {
                 Text(warning)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.orange)
+                    .font(.system(size: 11))
+                    .foregroundStyle(item.unavailableReason != nil || item.isHostRunning ? .orange : .secondary)
                     .lineLimit(2)
             }
         }

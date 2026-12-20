@@ -30,8 +30,8 @@ enum SafetyTier: Int, Comparable, Sendable {
     var label: String {
         switch self {
         case .safe: return "安全"
-        case .redownloadable: return "再DL可"
-        case .caution: return "履歴注意"
+        case .redownloadable: return "再取得が必要"
+        case .caution: return "履歴が消える"
         }
     }
 
@@ -175,6 +175,8 @@ struct CleanupCandidate: Identifiable, Sendable, Hashable {
     var parentCleanupRoot: URL? = nil
     /// True for whole-environment stores (e.g. Docker disk image) that Fukuro displays for guidance only and never cleans.
     var isGuidanceOnly = false
+    /// Optional safe inspection commands shown with copy buttons for guidance-only candidates.
+    var guidanceCommands: [String] = []
 
     var url: URL { urls[0] }
 

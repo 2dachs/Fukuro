@@ -263,7 +263,8 @@ struct AICacheScanner: Sendable {
             units: units,
             usesBatchTrash: usesBatchTrash,
             parentCleanupRoot: parentCleanupRoot,
-            isGuidanceOnly: rule.guidanceOnly == true
+            isGuidanceOnly: rule.guidanceOnly == true,
+            guidanceCommands: rule.guidanceCommands ?? []
         )
     }
 }

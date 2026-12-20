@@ -36,6 +36,7 @@ final class GuidanceOnlyRuleTests: XCTestCase {
         XCTAssertTrue(detail.contains("環境全体"))
         XCTAssertTrue(detail.contains("docker system df"))
         XCTAssertTrue(detail.contains("docker volume ls"))
+        XCTAssertEqual(docker.guidanceCommands, ["docker system df", "docker volume ls"])
     }
 
     func testGuidanceOnlyRuleStillMeasuresSizeButIsExcludedFromCleanupAutoCleanAndDefaultSelection() async throws {

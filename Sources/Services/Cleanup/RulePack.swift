@@ -35,6 +35,7 @@ struct CleanupRule: Codable, Identifiable, Hashable, Sendable {
     let verified: String?
     var analyzer: String?
     var guidanceOnly: Bool? = nil
+    var guidanceCommands: [String]? = nil
 
     var matcher: ToolProcessMatcher? {
         guard let process else { return nil }
