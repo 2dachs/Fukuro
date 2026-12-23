@@ -4,3 +4,6 @@ Fukuro.xcodeproj/
 Sukima.xcodeproj/
 .DS_Store
 xcuserdata/
+# Local planning notes stay out of the repository; screenshots are published.
+docs/*
+!docs/screenshots/
