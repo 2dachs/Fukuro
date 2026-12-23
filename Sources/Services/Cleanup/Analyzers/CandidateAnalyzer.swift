@@ -244,7 +244,8 @@ enum AnalyzerSupport {
         prefersCommand: Bool = false,
         units: [CleanupUnit] = [],
         usesBatchTrash: Bool = false,
-        parentCleanupRoot: URL? = nil
+        parentCleanupRoot: URL? = nil,
+        consequence: String? = nil
     ) -> CleanupCandidate {
         CleanupCandidate(
             id: rule.id + "|" + key,
@@ -263,7 +264,8 @@ enum AnalyzerSupport {
             prefersCommand: prefersCommand,
             units: units,
             usesBatchTrash: usesBatchTrash,
-            parentCleanupRoot: parentCleanupRoot
+            parentCleanupRoot: parentCleanupRoot,
+            consequence: consequence
         )
     }
 

@@ -452,7 +452,7 @@ final class PopoverViewModelCleanupTests: XCTestCase {
         XCTAssertEqual(vm.safeReclaimableBytes, 50)
 
         var planned: [CleanupPlanItem] = []
-        vm.onCleanupRequested = { items, _ in planned = items }
+        vm.onCleanupRequested = { planned = $0 }
         vm.requestCleanup(vm.candidates)
         XCTAssertEqual(planned.count, 1)
         XCTAssertTrue(vm.isAIInteractionLocked, "locked while the confirmation sheet is open")

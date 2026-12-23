@@ -1063,7 +1063,6 @@ final class AutoCleanupEngineTests: XCTestCase {
         }
 
         let engine = AutoCleanupEngine(
-            planner: CleanupPlanner(runner: StubAutoRunner()),
             executor: executor,
             logStore: logStore,
             minimumTotalBytes: 0
@@ -1115,7 +1114,6 @@ final class AutoCleanupEngineTests: XCTestCase {
 
         // Default 100 MB floor skips tiny caches.
         let engine = AutoCleanupEngine(
-            planner: CleanupPlanner(runner: StubAutoRunner()),
             executor: executor,
             logStore: logStore
         )
@@ -1216,7 +1214,7 @@ final class CodexSessionsAnalyzerTests: XCTestCase {
         let active = candidates.first { $0.reason == .cache }
 
         XCTAssertNotNil(orphan)
-        XCTAssertEqual(orphan?.tier, .safe)
+        XCTAssertEqual(orphan?.tier, .caution)
         XCTAssertEqual(orphan?.urls.count, 2)
         XCTAssertTrue(orphan?.title.contains("DeletedApp") == true)
 

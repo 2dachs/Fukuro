@@ -48,11 +48,13 @@ final class PopoverViewModel: ObservableObject {
     @Published private(set) var activeAlerts: [MonitorAlert] = []
     @Published private(set) var autoCleanupLogs: [AutoCleanupLogEntry] = []
     @Published private(set) var autoCleanupLogSummaries: [AutoCleanupLogSummary] = []
+    /// Set while the user's rules.json cannot be read.
+    @Published private(set) var userRulesWarning: String?
 
     let preferences: FukuroPreferences
 
     var onDeleteRequested: ((FileItem) -> Void)?
-    var onCleanupRequested: (([CleanupPlanItem], _ preselectAll: Bool) -> Void)?
+    var onCleanupRequested: (([CleanupPlanItem]) -> Void)?
     var onPurgeLedgerRequested: ((Int64) -> Void)?
     var onOpenSettingsRequested: (() -> Void)?
     var onOpenLoginItemsSettings: (() -> Void)?
@@ -64,6 +66,7 @@ final class PopoverViewModel: ObservableObject {
         !protectedPaths.contains(url)
             && !exclusions.contains(url)
             && !PackagePaths.isInsidePackage(url)
+            && !AICacheSafetyGuard.holdsClaudeMemory(url, home: FileManager.default.homeDirectoryForCurrentUser)
     }
 
     private var allTopFolders: [FileItem] = []
@@ -87,6 +90,7 @@ final class PopoverViewModel: ObservableObject {
     private let notifier: any AlertNotifying
     private let unknownCacheProvider: @Sendable (Set<String>) -> [UnknownCacheItem]
     private let duplicateModelProvider: @Sendable () -> [DuplicateModelGroup]
+    private let userRulesProblemProvider: @Sendable () -> String?
     private let backgroundMonitor = BackgroundMonitor()
     private var aiScanTask: Task<Void, Never>?
     private var secondaryDiscoveryTask: Task<Void, Never>?
@@ -104,7 +108,8 @@ final class PopoverViewModel: ObservableObject {
         autoCleanupLogStore: AutoCleanupLogStore = .makeDefault(),
         notifier: any AlertNotifying = LocalNotifier(),
         unknownCacheProvider: (@Sendable (Set<String>) -> [UnknownCacheItem])? = nil,
-        duplicateModelProvider: (@Sendable () -> [DuplicateModelGroup])? = nil
+        duplicateModelProvider: (@Sendable () -> [DuplicateModelGroup])? = nil,
+        userRulesProblemProvider: @escaping @Sendable () -> String? = { RulePackLoader.userRulesProblem() }
     ) {
         self.trashService = trashService
         self.preferences = preferences ?? FukuroPreferences()
@@ -127,9 +132,13 @@ final class PopoverViewModel: ObservableObject {
                 home: home, rules: rules, projectRoots: options.projectRoots, staleDays: options.staleDays, running: options.running
             ).scan()
         }
+        self.userRulesProblemProvider = userRulesProblemProvider
+        let unknownStore = UnknownCacheStore.makeDefault()
         self.unknownCacheProvider = unknownCacheProvider ?? { ignored in
             let rules = RulePackLoader.loadDefault(home: home)
-            return UnknownCacheDiscoverer(home: home, rules: rules, ignoredPaths: ignored).discover()
+            return unknownStore.items(rules: rules, home: home, ignored: ignored) {
+                UnknownCacheDiscoverer(home: home, rules: rules).discover()
+            }
         }
         self.duplicateModelProvider = duplicateModelProvider ?? {
             DuplicateModelAnalyzer(home: home).findDuplicates()
@@ -152,7 +161,11 @@ final class PopoverViewModel: ObservableObject {
         if let injectedExecutor { return injectedExecutor }
         let home = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL
         let projectRoots = preferences.projectRootURLs
-        return CleanupExecutor(
+        let disabled = preferences.disabledRuleIDs
+        let staleDays = preferences.staleDays
+        let provider = runningSnapshotProvider
+        let running: @Sendable () async -> RunningSnapshot = { await provider() }
+        var executor = CleanupExecutor(
             trash: trashService,
             runner: runner,
             ledger: ledger,
@@ -160,6 +173,17 @@ final class PopoverViewModel: ObservableObject {
                 Self.makeGuardian(home: home, rules: RulePackLoader.loadDefault(home: home), extraRoots: projectRoots)
             }
         )
+        executor.runningProvider = running
+        executor.rescan = { candidate in
+            await CandidateRevalidator(
+                home: home,
+                rules: RulePackLoader.loadDefault(home: home).filter { !disabled.contains($0.id) },
+                projectRoots: projectRoots,
+                staleDays: staleDays,
+                running: running
+            ).rescan(candidate)
+        }
+        return executor
     }
 
     nonisolated static func makeGuardian(home: URL, rules: [CleanupRule], extraRoots: [URL] = []) -> AICacheSafetyGuard {
@@ -308,6 +332,7 @@ final class PopoverViewModel: ObservableObject {
         guard !isCleaning else { return }
         aiScanTask?.cancel()
         aiScanState = .scanning
+        userRulesWarning = userRulesProblemProvider()
         // Keep previous candidates visible while rescanning and replace them once on completion.
         runningSnapshot = runningSnapshotProvider()
 
@@ -382,10 +407,11 @@ final class PopoverViewModel: ObservableObject {
         historyStore.recordBackgroundScanDate()
         recordHistoryAndEvaluateAlerts(for: found, notify: preferences.notificationsEnabled)
 
-        if preferences.autoCleanEnabled, !preferences.autoCleanRuleIDs.isEmpty {
+        userRulesWarning = userRulesProblemProvider()
+        // With an unreadable rules.json, rules the user disabled would run again, so hold off.
+        if preferences.autoCleanEnabled, !preferences.autoCleanRuleIDs.isEmpty, userRulesWarning == nil {
             let running = runningSnapshotProvider()
             let engine = AutoCleanupEngine(
-                planner: planner,
                 executor: makeExecutor(),
                 logStore: autoCleanupLogStore
             )
@@ -405,10 +431,14 @@ final class PopoverViewModel: ObservableObject {
 
     func runAutoCleanupNow() async {
         guard !isAIInteractionLocked, preferences.autoCleanEnabled, !preferences.autoCleanRuleIDs.isEmpty else { return }
+        userRulesWarning = userRulesProblemProvider()
+        if let userRulesWarning {
+            setDeleteFeedback(.failure("自動クリーンを停止しています: \(userRulesWarning)"))
+            return
+        }
         isCleaning = true
         runningSnapshot = runningSnapshotProvider()
         let engine = AutoCleanupEngine(
-            planner: planner,
             executor: makeExecutor(),
             logStore: autoCleanupLogStore
         )
@@ -513,15 +543,14 @@ final class PopoverViewModel: ObservableObject {
 
     // MARK: - Cleanup
 
-    /// `preselectAll`: the user explicitly chose this group (a suggestion card), so pre-check everything runnable.
-    func requestCleanup(_ selection: [CleanupCandidate], preselectAll: Bool = false) {
+    func requestCleanup(_ selection: [CleanupCandidate]) {
         let actionable = selection.filter { !$0.isGuidanceOnly }
         guard !isAIInteractionLocked, !actionable.isEmpty else { return }
         clearDeleteFeedback()
         runningSnapshot = runningSnapshotProvider()
         let items = planner.plan(actionable, running: runningSnapshot)
         isAwaitingCleanupConfirmation = true
-        onCleanupRequested?(items, preselectAll)
+        onCleanupRequested?(items)
     }
 
     func cancelCleanup() {

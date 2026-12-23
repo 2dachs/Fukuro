@@ -82,7 +82,7 @@ struct AICacheListView: View {
                                 isHostRunning: viewModel.isHostRunning,
                                 staleDays: viewModel.preferences.staleDays,
                                 isLocked: viewModel.isAIInteractionLocked,
-                                onCleanGroup: { viewModel.requestCleanup(group.items, preselectAll: true) },
+                                onCleanGroup: { viewModel.requestCleanup(group.items) },
                                 onCleanItem: { viewModel.requestCleanup([$0]) },
                                 onRevealItem: { NSWorkspace.shared.activateFileViewerSelecting([$0.url]) }
                             )
@@ -167,7 +167,7 @@ struct AICacheListView: View {
                 SuggestionCard(
                     suggestion: suggestion,
                     isLocked: viewModel.isAIInteractionLocked,
-                    onSelect: { viewModel.requestCleanup(suggestion.candidates, preselectAll: true) }
+                    onSelect: { viewModel.requestCleanup(suggestion.candidates) }
                 )
             }
         }
@@ -548,10 +548,11 @@ private struct AICacheSingleRow: View {
                     TierBadge(tier: candidate.tier)
                 }
 
-                Text(ByteFormat.string(from: candidate.reclaimableBytes))
+                Text((candidate.isPartialReclaim ? "全体 " : "") + ByteFormat.string(from: candidate.reclaimableBytes))
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
+                    .help(candidate.isPartialReclaim ? (candidate.consequence ?? "一部だけが削除されます") : "")
 
                 if candidate.methods.isEmpty {
                     Button("Finder", action: onReveal)

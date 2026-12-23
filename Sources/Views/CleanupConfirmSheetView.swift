@@ -20,9 +20,12 @@ struct CleanupConfirmSheetView: View {
         selectedRunnableItems.contains { $0.method == .trash }
     }
 
+    private var hasSelectedCommandItems: Bool {
+        selectedRunnableItems.contains { $0.method != .trash }
+    }
+
     init(
         items: [CleanupPlanItem],
-        preselectAll: Bool = false,
         onConfirm: @escaping ([CleanupPlanItem]) -> Void,
         onCancel: @escaping () -> Void
     ) {
@@ -33,19 +36,13 @@ struct CleanupConfirmSheetView: View {
         self.items = sorted
         self.onConfirm = onConfirm
         self.onCancel = onCancel
-        // A single item comes from an explicit click on 「整理」; a suggestion card is an explicit
-        // choice of its whole group. Otherwise only 安全 items start checked.
-        let runnable = items.filter { $0.method != nil }
-        let initial: Set<String>
-        if items.count == 1 {
-            initial = Set(runnable.map(\.id))
-        } else if preselectAll {
-            initial = Set(runnable.filter { !$0.isHostRunning }.map(\.id))
-        } else {
-            initial = Set(items.filter(\.isSelectedByDefault).map(\.id))
-        }
-        _selectedIDs = State(initialValue: initial)
+        _selectedIDs = State(initialValue: Self.initialSelection(items))
         _ageFilter = State(initialValue: .days90)
+    }
+
+    /// However the sheet was opened, only 安全 items start checked.
+    nonisolated static func initialSelection(_ items: [CleanupPlanItem]) -> Set<String> {
+        Set(items.filter(\.isSelectedByDefault).map(\.id))
     }
 
     var body: some View {
@@ -53,7 +50,7 @@ struct CleanupConfirmSheetView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("AI・開発ツールのキャッシュを整理")
                     .font(.headline)
-                Text("公式コマンドがあるものはコマンドで、それ以外はゴミ箱へ移動します。初期状態では「安全」な項目だけが選択されています。")
+                Text("公式コマンドがあるものはコマンドで、それ以外はゴミ箱へ移動します。初期状態で選択されるのは「安全」な項目（実行中のツールを除く）だけです。")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -61,7 +58,7 @@ struct CleanupConfirmSheetView: View {
 
             HStack(spacing: 8) {
                 Button("安全のみ選択") {
-                    selectedIDs = Set(items.filter(\.isSelectedByDefault).map(\.id))
+                    selectedIDs = Self.initialSelection(items)
                 }
                 Button("すべて解除") { selectedIDs = [] }
                 Spacer()
@@ -93,6 +90,16 @@ struct CleanupConfirmSheetView: View {
                 Text(footerText)
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
+                if hasSelectedCommandItems {
+                    Text("コマンドで整理する項目はゴミ箱に入らず、元に戻せません。")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.orange)
+                }
+                if selectedRunnableItems.isEmpty {
+                    Text("整理する項目にチェックを入れてください。")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
                 if hasSelectedTrashItems {
                     Text("※ ゴミ箱へ移動した項目は、ゴミ箱を空にするまで空き容量は増えません。")
                         .font(.system(size: 11))
@@ -134,8 +141,11 @@ struct CleanupConfirmSheetView: View {
     private var confirmButtonTitle: String {
         let selected = selectedRunnableItems
         guard !selected.isEmpty else { return "整理する" }
-        let total = selected.reduce(Int64(0)) { $0 + effectiveBytes(for: $1) }
-        return "\(selected.count) 件・\(ByteFormat.string(from: total)) を整理"
+        // Partial cleanups free an unknown share of their size, so they are not added up.
+        let known = selected.filter { !$0.candidate.isPartialReclaim }
+        guard !known.isEmpty else { return "\(selected.count) 件を整理" }
+        let total = known.reduce(Int64(0)) { $0 + effectiveBytes(for: $1) }
+        return "\(selected.count) 件・\(ByteFormat.string(from: total))\(known.count < selected.count ? " 以上" : "") を整理"
     }
 
     private func effectiveBytes(for item: CleanupPlanItem) -> Int64 {
@@ -164,7 +174,7 @@ struct CleanupConfirmSheetView: View {
                         .font(.system(size: 11))
                         .foregroundStyle(.tertiary)
                 } else {
-                    Text(ByteFormat.string(from: bytes))
+                    Text((item.candidate.isPartialReclaim ? "全体 " : "") + ByteFormat.string(from: bytes))
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
@@ -174,6 +184,11 @@ struct CleanupConfirmSheetView: View {
                 Text(item.methodLabel)
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(.secondary)
+                if item.method != nil, item.method != .trash {
+                    Text("（戻せません）")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.orange)
+                }
                 if item.fallback != nil {
                     Text("（失敗時はゴミ箱へ）")
                         .font(.system(size: 11))
@@ -186,7 +201,15 @@ struct CleanupConfirmSheetView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            if let warning = item.warning {
+            if let consequence = item.candidate.consequence {
+                Text(consequence)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            // The tier warning is replaced by the more specific text above.
+            if let warning = item.warning,
+               item.candidate.consequence == nil || item.isHostRunning || item.unavailableReason != nil {
                 Text(warning)
                     .font(.system(size: 11))
                     .foregroundStyle(item.unavailableReason != nil || item.isHostRunning ? .orange : .secondary)
@@ -206,11 +229,14 @@ struct CleanupConfirmSheetView: View {
 
     private var footerText: String {
         let selected = selectedRunnableItems
-        let immediate = selected.filter { if case .command = $0.method { return true } else { return false } }
-        let trashed = selected.filter { $0.method == .trash }
+        let partial = selected.filter(\.candidate.isPartialReclaim)
+        let known = selected.filter { !$0.candidate.isPartialReclaim }
+        let immediate = known.filter { if case .command = $0.method { return true } else { return false } }
+        let trashed = known.filter { $0.method == .trash }
         func total(_ list: [CleanupPlanItem]) -> String {
             ByteFormat.string(from: list.reduce(Int64(0)) { $0 + effectiveBytes(for: $1) })
         }
-        return "選択中 \(selected.count) 件 · コマンドで整理 \(total(immediate)) · ゴミ箱へ \(total(trashed))"
+        let text = "選択中 \(selected.count) 件 · コマンドで整理 \(total(immediate)) · ゴミ箱へ \(total(trashed))"
+        return partial.isEmpty ? text : text + " · 一部のみ削除 \(partial.count) 件（量は不明）"
     }
 }

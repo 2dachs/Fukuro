@@ -19,9 +19,31 @@ struct PendingStagingBatch: Identifiable, Equatable, Sendable {
 
     var id: String { directoryURL.path }
     var title: String { manifest?.title ?? directoryURL.lastPathComponent }
-    var itemCount: Int { manifest?.items.count ?? 0 }
+    /// Items that actually made it into the batch folder (the manifest lists every planned one).
+    var stagedItems: [StagingManifestItem] {
+        (manifest?.items ?? []).filter {
+            FileManager.default.fileExists(atPath: directoryURL.appendingPathComponent($0.stagedRelativePath).path)
+        }
+    }
+
+    var itemCount: Int { stagedItems.count }
     var totalBytes: Int64 {
-        manifest?.items.reduce(0) { $0 + $1.bytes } ?? DirectoryMeasurer.measure(directoryURL).bytes
+        manifest == nil
+            ? DirectoryMeasurer.measure(directoryURL).bytes
+            : stagedItems.reduce(0) { $0 + $1.bytes }
+    }
+}
+
+struct StagingFailure: Error, LocalizedError {
+    let underlying: String
+    /// Set when some files could not be put back and remain in the staging folder.
+    let stranded: URL?
+
+    var errorDescription: String? {
+        if let stranded {
+            return "一部を元に戻せませんでした。\(stranded.path) に残っています。Fukuro を再起動すると復元できます（\(underlying)）"
+        }
+        return "移動できなかったため、すべて元の場所に戻しました（\(underlying)）"
     }
 }
 
@@ -44,7 +66,7 @@ struct BatchTrashStaging: Sendable {
     let legacyStagingRoot: URL?
 
     init(
-        home: URL = FileManager.default.homeDirectoryForCurrentUser,
+        home: URL = AppSupportStorage.defaultHome,
         stagingRoot: URL? = nil,
         legacyStagingRoot: URL? = nil
     ) {
@@ -64,6 +86,8 @@ struct BatchTrashStaging: Sendable {
         self.legacyStagingRoot = resolvedLegacy == resolvedPrimary ? nil : resolvedLegacy
     }
 
+    /// Moves `items` into one batch folder. The manifest is written before the first move, so an
+    /// interrupted batch can always be restored; if any move fails, everything is put back.
     func stage(
         items: [(url: URL, bytes: Int64)],
         title: String,
@@ -76,13 +100,10 @@ struct BatchTrashStaging: Sendable {
         let batchDir = stagingRoot.appendingPathComponent(batchID, isDirectory: true)
         let filesRoot = batchDir.appendingPathComponent("files", isDirectory: true)
 
-        var manifestItems: [StagingManifestItem] = []
+        var planned: [(source: URL, item: StagingManifestItem)] = []
         var directTrash: [(url: URL, bytes: Int64)] = []
-        var stagedBytes: Int64 = 0
-        var createdBatchDir = false
 
         for (index, item) in items.enumerated() {
-            try Task.checkCancellation()
             let source = item.url.standardizedFileURL
             guard fm.fileExists(atPath: source.path) else { continue }
 
@@ -92,55 +113,67 @@ struct BatchTrashStaging: Sendable {
                 continue
             }
 
-            if !createdBatchDir {
-                try fm.createDirectory(at: filesRoot, withIntermediateDirectories: true)
-                createdBatchDir = true
-            }
-
-            let relativePath = Self.relativePath(of: source, home: home, fallbackIndex: index)
-            let destination = filesRoot.appendingPathComponent(relativePath)
-            try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try fm.moveItem(at: source, to: destination)
-
-            manifestItems.append(StagingManifestItem(
+            planned.append((source, StagingManifestItem(
                 originalPath: source.path,
-                stagedRelativePath: "files/" + relativePath,
+                stagedRelativePath: "files/" + Self.relativePath(of: source, home: home, fallbackIndex: index),
                 bytes: item.bytes
-            ))
-            stagedBytes += item.bytes
+            )))
         }
 
-        if createdBatchDir, !manifestItems.isEmpty {
+        guard !planned.isEmpty else {
+            return StagedBatchResult(
+                batchID: batchID, batchDirectory: nil, stagedBytes: 0, stagedCount: 0, directTrashURLs: directTrash
+            )
+        }
+
+        do {
+            try fm.createDirectory(at: filesRoot, withIntermediateDirectories: true)
             let manifest = StagingBatchManifest(
-                batchID: batchID,
-                title: title,
-                createdAt: now,
-                items: manifestItems
+                batchID: batchID, title: title, createdAt: now, items: planned.map(\.item)
             )
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             encoder.dateEncodingStrategy = .iso8601
-            let data = try encoder.encode(manifest)
-            try data.write(to: batchDir.appendingPathComponent("manifest.json"), options: .atomic)
-            return StagedBatchResult(
-                batchID: batchID,
-                batchDirectory: batchDir,
-                stagedBytes: stagedBytes,
-                stagedCount: manifestItems.count,
-                directTrashURLs: directTrash
-            )
+            try encoder.encode(manifest).write(to: batchDir.appendingPathComponent("manifest.json"), options: .atomic)
+
+            for entry in planned {
+                try Task.checkCancellation()
+                let destination = batchDir.appendingPathComponent(entry.item.stagedRelativePath)
+                try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try fm.moveItem(at: entry.source, to: destination)
+            }
+        } catch {
+            throw rollBack(batchDirectory: batchDir, after: error)
         }
 
-        if createdBatchDir {
-            try? fm.removeItem(at: batchDir)
-        }
         return StagedBatchResult(
             batchID: batchID,
-            batchDirectory: nil,
-            stagedBytes: 0,
-            stagedCount: 0,
+            batchDirectory: batchDir,
+            stagedBytes: planned.reduce(0) { $0 + $1.item.bytes },
+            stagedCount: planned.count,
             directTrashURLs: directTrash
         )
+    }
+
+    /// Puts a half-processed batch back where it came from and describes the outcome.
+    func rollBack(batchDirectory: URL, after error: Error) -> Error {
+        let manifestURL = batchDirectory.appendingPathComponent("manifest.json")
+        guard FileManager.default.fileExists(atPath: manifestURL.path) else {
+            // Failed before the manifest existed, so nothing was moved.
+            try? FileManager.default.removeItem(at: batchDirectory)
+            return error
+        }
+        let result = restoreBatch(PendingStagingBatch(directoryURL: batchDirectory, manifest: Self.manifest(at: manifestURL)))
+        return StagingFailure(
+            underlying: error.localizedDescription,
+            stranded: result.failed > 0 ? batchDirectory : nil
+        )
+    }
+
+    private static func manifest(at url: URL) -> StagingBatchManifest? {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return (try? Data(contentsOf: url)).flatMap { try? decoder.decode(StagingBatchManifest.self, from: $0) }
     }
 
     /// Moves empty subdirectories strictly underneath `root` (never `root` itself) to Trash.
@@ -194,8 +227,6 @@ struct BatchTrashStaging: Sendable {
         }
 
         let fm = FileManager.default
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
 
         var seen = Set<String>()
         var batches: [PendingStagingBatch] = []
@@ -208,8 +239,13 @@ struct BatchTrashStaging: Sendable {
                 let normalized = dir.standardizedFileURL
                 guard seen.insert(normalized.path).inserted else { continue }
                 let manifestURL = normalized.appendingPathComponent("manifest.json")
-                let manifest = (try? Data(contentsOf: manifestURL)).flatMap { try? decoder.decode(StagingBatchManifest.self, from: $0) }
-                batches.append(PendingStagingBatch(directoryURL: normalized, manifest: manifest))
+                let batch = PendingStagingBatch(directoryURL: normalized, manifest: Self.manifest(at: manifestURL))
+                // Interrupted right after the manifest was written: nothing was moved.
+                if batch.manifest != nil, batch.stagedItems.isEmpty {
+                    try? fm.removeItem(at: normalized)
+                    continue
+                }
+                batches.append(batch)
             }
         }
 

@@ -90,7 +90,6 @@ final class GuidanceOnlyRuleTests: XCTestCase {
         let logStore = AutoCleanupLogStore(fileURL: home.appendingPathComponent("auto-log.json"))
         let executedBox = LockedFlag()
         let engine = AutoCleanupEngine(
-            planner: CleanupPlanner(runner: StubGuidanceRunner()),
             executor: StubGuidanceExecutor { _ in executedBox.setTrue() },
             logStore: logStore,
             minimumTotalBytes: 1

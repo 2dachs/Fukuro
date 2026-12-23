@@ -31,7 +31,7 @@ enum SuggestionEngine {
                   detail: "元のプロジェクトが削除済みです",
                   matches: { $0.reason == .orphanData }),
             Group(id: "worktree", title: { "放置された worktree \($0) 件" },
-                  detail: "未コミットの変更がなく、ブランチは残ります",
+                  detail: "無視ファイル（.env など）も消えます。ブランチは残ります",
                   matches: { $0.reason == .staleWorktree }),
             Group(id: "unused-model-data", title: { "使われていないモデルデータ \($0) 件" },
                   detail: "古いリビジョンや中断したダウンロードです",
@@ -51,7 +51,7 @@ enum SuggestionEngine {
         var suggestions: [Suggestion] = []
         for group in groups {
             let members = candidates.filter {
-                !used.contains($0.id) && !$0.isGuidanceOnly && !$0.methods.isEmpty && !running.matches($0.hostProcess) && group.matches($0)
+                !used.contains($0.id) && !$0.isGuidanceOnly && !$0.isPartialReclaim && !$0.methods.isEmpty && !running.matches($0.hostProcess) && group.matches($0)
             }
             guard !members.isEmpty else { continue }
             used.formUnion(members.map(\.id))

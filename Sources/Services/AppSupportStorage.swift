@@ -10,6 +10,19 @@ enum AppSupportStorage {
     static let historyFilename = "history.json"
     static let trashLedgerFilename = "trash-ledger.json"
     static let autoCleanupLogFilename = "auto-cleanup-log.json"
+    static let unknownCachesFilename = "unknown-caches.json"
+
+    static var isRunningTests: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+            || NSClassFromString("XCTestCase") != nil
+    }
+
+    /// The home folder Fukuro keeps its own data under. Unit tests run inside the app process,
+    /// so they get a throwaway folder and can never touch the user's history or ledger.
+    static let defaultHome: URL = isRunningTests
+        ? FileManager.default.temporaryDirectory
+            .appendingPathComponent("fukuro-tests-home-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+        : FileManager.default.homeDirectoryForCurrentUser
 
     static let knownDataFilenames: [String] = [
         rulesFilename,
@@ -19,7 +32,7 @@ enum AppSupportStorage {
     ]
 
     static func primaryDirectory(
-        home: URL = FileManager.default.homeDirectoryForCurrentUser
+        home: URL = AppSupportStorage.defaultHome
     ) -> URL {
         home.standardizedFileURL
             .appendingPathComponent("Library/Application Support", isDirectory: true)
@@ -27,7 +40,7 @@ enum AppSupportStorage {
     }
 
     static func legacyDirectory(
-        home: URL = FileManager.default.homeDirectoryForCurrentUser
+        home: URL = AppSupportStorage.defaultHome
     ) -> URL {
         home.standardizedFileURL
             .appendingPathComponent("Library/Application Support", isDirectory: true)
@@ -35,13 +48,13 @@ enum AppSupportStorage {
     }
 
     static func stagingDirectory(
-        home: URL = FileManager.default.homeDirectoryForCurrentUser
+        home: URL = AppSupportStorage.defaultHome
     ) -> URL {
         primaryDirectory(home: home).appendingPathComponent("staging", isDirectory: true)
     }
 
     static func legacyStagingDirectory(
-        home: URL = FileManager.default.homeDirectoryForCurrentUser
+        home: URL = AppSupportStorage.defaultHome
     ) -> URL {
         legacyDirectory(home: home).appendingPathComponent("staging", isDirectory: true)
     }
@@ -55,7 +68,7 @@ enum AppSupportStorage {
     /// - On a fresh install (neither exists), returns the new `Fukuro/` URL.
     static func resolveFileURL(
         named filename: String,
-        home: URL = FileManager.default.homeDirectoryForCurrentUser,
+        home: URL = AppSupportStorage.defaultHome,
         fileManager: FileManager = .default
     ) -> URL {
         let primaryDir = primaryDirectory(home: home)
@@ -78,7 +91,7 @@ enum AppSupportStorage {
     /// Ensures `Fukuro/` exists and copies any unmigrated legacy data files before opening the folder for the user.
     /// Falls back to `Sukima/` if `Fukuro/` cannot be created.
     static func prepareDirectoryForUserAccess(
-        home: URL = FileManager.default.homeDirectoryForCurrentUser,
+        home: URL = AppSupportStorage.defaultHome,
         fileManager: FileManager = .default
     ) -> URL {
         let primaryDir = primaryDirectory(home: home)

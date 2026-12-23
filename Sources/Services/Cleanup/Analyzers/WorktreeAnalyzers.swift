@@ -103,7 +103,8 @@ struct StaleWorktreeAnalyzer: CandidateAnalyzer {
                 lastUsed: activity,
                 methods: [.command(spec)],
                 reason: .staleWorktree,
-                prefersCommand: true
+                prefersCommand: true,
+                consequence: "フォルダごと削除します。.env など git が無視しているファイルも消えます（ブランチは残ります）"
             )
         }
     }

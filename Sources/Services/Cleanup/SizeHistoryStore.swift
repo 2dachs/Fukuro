@@ -9,7 +9,7 @@ struct SizeSnapshot: Codable, Equatable, Sendable {
     let safeReclaimableBytes: Int64?
     let bytesByRule: [String: Int64]
     let toolByRule: [String: String]
-    /// Rule IDs intentionally excluded from growth tracking because they are guidance-only (e.g. Docker).
+    /// Rule IDs excluded from growth tracking: guidance-only ones (e.g. Docker) and project-folder items.
     /// Stored so comparisons against older pre-upgrade snapshots can subtract those rule bytes cleanly.
     let excludedGuidanceRuleIDs: [String]?
 
@@ -89,7 +89,7 @@ final class SizeHistoryStore: @unchecked Sendable {
         self.document = Self.load(from: fileURL)
     }
 
-    static func makeDefault(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> SizeHistoryStore {
+    static func makeDefault(home: URL = AppSupportStorage.defaultHome) -> SizeHistoryStore {
         SizeHistoryStore(fileURL: AppSupportStorage.resolveFileURL(named: AppSupportStorage.historyFilename, home: home))
     }
 
@@ -131,7 +131,9 @@ final class SizeHistoryStore: @unchecked Sendable {
         var trackedTotalBytes: Int64 = 0
         var safeBytes: Int64 = 0
         for candidate in candidates {
-            if candidate.isGuidanceOnly {
+            // Project folders are only searched by manual scans, so counting them would make
+            // every manual scan look like growth compared with a background one.
+            if candidate.isGuidanceOnly || candidate.ruleID == CandidateRevalidator.devArtifactsRuleID {
                 excludedGuidanceRuleIDs.insert(candidate.ruleID)
                 continue
             }
@@ -190,6 +192,7 @@ final class SizeHistoryStore: @unchecked Sendable {
 
         let excludedRuleIDs = Set(latest.excludedGuidanceRuleIDs ?? [])
             .union(baseline.excludedGuidanceRuleIDs ?? [])
+            .union([CandidateRevalidator.devArtifactsRuleID])
         let latestExcluded = excludedRuleIDs.reduce(Int64(0)) { $0 + (latest.bytesByRule[$1] ?? 0) }
         let baselineExcluded = excludedRuleIDs.reduce(Int64(0)) { $0 + (baseline.bytesByRule[$1] ?? 0) }
 

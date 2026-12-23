@@ -40,8 +40,8 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
             self?.presentDeleteConfirmation(for: item)
         }
 
-        viewModel.onCleanupRequested = { [weak self] items, preselectAll in
-            self?.presentCleanupSheet(items: items, preselectAll: preselectAll)
+        viewModel.onCleanupRequested = { [weak self] items in
+            self?.presentCleanupSheet(items: items)
         }
 
         viewModel.onPurgeLedgerRequested = { [weak self] bytes in
@@ -69,7 +69,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
 
         if ProcessInfo.processInfo.environment["FUKURO_BENCHMARK"] == "1" {
             runMemoryBenchmark()
-        } else if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+        } else {
             viewModel.startBackgroundMonitoring()
             checkPendingStagingBatches()
         }
@@ -97,17 +97,33 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
                 Task { @MainActor in
                     let trash = TrashService()
                     let ledger = TrashLedger.makeDefault()
+                    var failures: [String] = []
                     for batch in pending {
-                        try? await staging.trashBatch(batch, trash: trash, ledger: ledger)
+                        do {
+                            try await staging.trashBatch(batch, trash: trash, ledger: ledger)
+                        } catch {
+                            failures.append(batch.directoryURL.path)
+                        }
                     }
                     self.viewModel.refreshLedger()
+                    self.reportStagingFailures(failures, message: "ゴミ箱へ移動できませんでした")
                 }
             } else if response == .alertSecondButtonReturn {
-                for batch in pending {
-                    staging.restoreBatch(batch)
-                }
+                let failures = pending
+                    .filter { staging.restoreBatch($0).failed > 0 }
+                    .map(\.directoryURL.path)
+                self.reportStagingFailures(failures, message: "元の場所へ戻せないファイルがありました")
             }
         }
+    }
+
+    private func reportStagingFailures(_ paths: [String], message: String) {
+        guard !paths.isEmpty else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = message
+        alert.informativeText = "次の場所にファイルが残っています。\n" + paths.joined(separator: "\n")
+        alert.runModal()
     }
 
     private func runMemoryBenchmark() {
@@ -307,7 +323,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         window.beginSheet(sheet)
     }
 
-    private func presentCleanupSheet(items: [CleanupPlanItem], preselectAll: Bool) {
+    private func presentCleanupSheet(items: [CleanupPlanItem]) {
         guard let window = popover.contentViewController?.view.window, popover.isShown else {
             viewModel.cancelCleanup()
             return
@@ -321,7 +337,6 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         let sheetController = NSHostingController(
             rootView: CleanupConfirmSheetView(
                 items: items,
-                preselectAll: preselectAll,
                 onConfirm: { [weak self] selected in
                     self?.dismissAppUninstallSheet(confirming: true)
                     Task { await self?.viewModel.confirmCleanup(selected) }

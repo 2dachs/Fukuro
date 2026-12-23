@@ -100,13 +100,15 @@ struct SettingsView: View {
     // MARK: - Auto clean
 
     private var autoCleanTab: some View {
-        let safeRules = rules.filter { $0.tier == .safe && $0.guidanceOnly != true }
+        // Only rules that can go to the Trash run unattended.
+        let safeRules = rules.filter { $0.tier == .safe && $0.cleanupMethods().contains(.trash) }
+        let selectedCount = preferences.autoCleanRuleIDs.intersection(safeRules.map(\.id)).count
         let grouped = groupRulesByTool(safeRules)
 
         return Form {
             Section("自動クリーン") {
                 Toggle("バックグラウンドで安全キャッシュを自動整理する", isOn: $preferences.autoCleanEnabled)
-                Text("オンにすると、定期チェック時に合計 100 MB 以上かつ下で選んだ「安全」ルールだけを自動整理します。実行中のツールはスキップされ、完全削除は行いません。")
+                Text("オンにすると、定期チェック時に、下で選んだ「安全」ルールの合計が 100 MB 以上ならゴミ箱へ移動します。公式コマンドは使わず、完全削除もしません。実行中のツールはスキップします。空き容量はゴミ箱を空にするまで増えません。")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -130,7 +132,7 @@ struct SettingsView: View {
             }
 
             if preferences.autoCleanEnabled {
-                Section("対象ルール（安全ティアのみ · \(preferences.autoCleanRuleIDs.count) / \(safeRules.count) 件）") {
+                Section("対象ルール（安全ティアでゴミ箱へ移動できるもの · \(selectedCount) / \(safeRules.count) 件）") {
                     ForEach(grouped, id: \.tool) { group in
                         DisclosureGroup(
                             isExpanded: binding(for: group.tool, in: $expandedAutoCleanTools)
@@ -259,6 +261,13 @@ struct SettingsView: View {
                                 .monospacedDigit()
                         }
                     }
+                }
+
+                if let warning = viewModel.userRulesWarning {
+                    Text(warning)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
                 Button("ユーザールールのフォルダを開く") {

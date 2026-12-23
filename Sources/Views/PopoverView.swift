@@ -15,7 +15,7 @@ struct PopoverView: View {
             )
 
             // Active alerts are shown above the tabs so they are visible from either tab.
-            if !viewModel.activeAlerts.isEmpty {
+            if !viewModel.activeAlerts.isEmpty || viewModel.userRulesWarning != nil {
                 alertsBanner
             }
 
@@ -48,6 +48,16 @@ struct PopoverView: View {
 
     private var alertsBanner: some View {
         VStack(alignment: .leading, spacing: 4) {
+            if let warning = viewModel.userRulesWarning {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.orange)
+                    Text("\(warning)。ユーザールールと自動クリーンは停止しています")
+                        .font(.system(size: 11))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
             ForEach(viewModel.activeAlerts) { alert in
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
@@ -142,6 +152,7 @@ struct PopoverView: View {
                     .foregroundStyle(feedback.isFailure ? .red : .secondary)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
+                    .help(feedback.message)
                 Spacer(minLength: 4)
                 Button {
                     viewModel.dismissDeleteFeedback()

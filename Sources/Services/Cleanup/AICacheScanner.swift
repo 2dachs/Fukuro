@@ -111,6 +111,7 @@ struct AICacheScanner: Sendable {
 
                 switch rule.granularity {
                 case .directory:
+                    guard guardian.isValidDeletionTarget(root) else { continue }
                     targets.append(Target(rule: rule, url: root))
                 case .analyzer:
                     break
@@ -122,7 +123,7 @@ struct AICacheScanner: Sendable {
                     )) ?? []
                     for child in children where child.lastPathComponent != ".DS_Store" {
                         let standardized = child.standardizedFileURL
-                        if guardian.isValidTarget(standardized) {
+                        if guardian.isValidDeletionTarget(standardized) {
                             targets.append(Target(rule: rule, url: standardized))
                         }
                     }
@@ -264,7 +265,9 @@ struct AICacheScanner: Sendable {
             usesBatchTrash: usesBatchTrash,
             parentCleanupRoot: parentCleanupRoot,
             isGuidanceOnly: rule.guidanceOnly == true,
-            guidanceCommands: rule.guidanceCommands ?? []
+            guidanceCommands: rule.guidanceCommands ?? [],
+            isPartialReclaim: rule.partial == true,
+            consequence: rule.consequence
         )
     }
 }
