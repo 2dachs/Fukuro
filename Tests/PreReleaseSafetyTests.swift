@@ -534,7 +534,10 @@ final class ClaudeMemoryGuardTests: XCTestCase {
     @MainActor
     func testClaudeFolderIsProtectedInTheStorageTab() throws {
         let home = FileManager.default.homeDirectoryForCurrentUser
-        XCTAssertTrue(ProtectedPaths().contains(home.appendingPathComponent(".claude")))
+        // Protected whether or not the folder exists, i.e. with or without a trailing slash.
+        for isDirectory in [true, false] {
+            XCTAssertTrue(ProtectedPaths().contains(home.appendingPathComponent(".claude", isDirectory: isDirectory)))
+        }
         XCTAssertTrue(AICacheSafetyGuard.holdsClaudeMemory(
             home.appendingPathComponent(".claude/projects/-p/memory/MEMORY.md"), home: home
         ))

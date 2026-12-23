@@ -48,7 +48,8 @@ struct ProtectedPaths: Sendable {
 
     /// Returns true only for protected top-level directories themselves, not their contents.
     func contains(_ url: URL) -> Bool {
-        let standardized = url.standardizedFileURL
-        return protectedURLs.contains { $0 == standardized }
+        // Paths, not URLs: URL equality also depends on a trailing slash.
+        let path = url.standardizedFileURL.path
+        return protectedURLs.contains { $0.path == path }
     }
 }
