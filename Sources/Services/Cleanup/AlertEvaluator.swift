@@ -5,6 +5,12 @@ struct MonitorAlert: Identifiable, Equatable, Sendable {
         case lowDiskSpace
         case rapidAIGrowth
         case safeReclaimable
+
+        /// Only urgent low-disk warnings turn the menu bar owl icon orange.
+        /// Rapid growth and safe reclaimable alerts are surfaced inside the popover banner.
+        var highlightsStatusBarIcon: Bool {
+            self == .lowDiskSpace
+        }
     }
 
     let kind: Kind
@@ -12,6 +18,7 @@ struct MonitorAlert: Identifiable, Equatable, Sendable {
     let message: String
 
     var id: String { kind.rawValue }
+    var highlightsStatusBarIcon: Bool { kind.highlightsStatusBarIcon }
 }
 
 struct AlertKindState: Codable, Equatable, Sendable {
@@ -182,8 +189,8 @@ struct AlertEvaluator: Sendable {
         evaluateKind(
             .rapidAIGrowth,
             previous: previousState[.rapidAIGrowth],
-            shouldTrigger: (input.growthDeltaBytes ?? 0) >= thresholds.growthTriggerBytes,
-            shouldClear: input.growthDeltaBytes == nil || (input.growthDeltaBytes ?? 0) < thresholds.growthClearBytes,
+            shouldTrigger: input.growthDeltaBytes.map { $0 >= thresholds.growthTriggerBytes } ?? false,
+            shouldClear: input.growthDeltaBytes.map { $0 < thresholds.growthClearBytes } ?? true,
             makeAlert: {
                 let delta = input.growthDeltaBytes ?? 0
                 return MonitorAlert(

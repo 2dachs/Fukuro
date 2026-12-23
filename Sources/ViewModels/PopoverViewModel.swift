@@ -338,6 +338,10 @@ final class PopoverViewModel: ObservableObject {
         !activeAlerts.isEmpty
     }
 
+    var hasStatusBarAlert: Bool {
+        activeAlerts.contains(where: \.highlightsStatusBarIcon)
+    }
+
     func setNotificationClickHandler(_ handler: @escaping @MainActor @Sendable () -> Void) {
         if let local = notifier as? LocalNotifier {
             local.setOnNotificationClicked(handler)

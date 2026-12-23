@@ -398,7 +398,11 @@ final class PopoverViewModelCleanupTests: XCTestCase {
                     continuation.finish()
                 }
             },
-            runningSnapshotProvider: { .empty }
+            runningSnapshotProvider: { .empty },
+            historyStore: SizeHistoryStore(fileURL: root.appendingPathComponent("history.json")),
+            autoCleanupLogStore: AutoCleanupLogStore(fileURL: root.appendingPathComponent("auto-log.json")),
+            unknownCacheProvider: { _ in [] },
+            duplicateModelProvider: { [] }
         )
     }
 

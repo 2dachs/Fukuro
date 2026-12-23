@@ -9,6 +9,9 @@ struct SizeSnapshot: Codable, Equatable, Sendable {
     let safeReclaimableBytes: Int64?
     let bytesByRule: [String: Int64]
     let toolByRule: [String: String]
+    /// Rule IDs intentionally excluded from growth tracking because they are guidance-only (e.g. Docker).
+    /// Stored so comparisons against older pre-upgrade snapshots can subtract those rule bytes cleanly.
+    let excludedGuidanceRuleIDs: [String]?
 
     init(
         dayKey: String,
@@ -18,7 +21,8 @@ struct SizeSnapshot: Codable, Equatable, Sendable {
         totalDiskBytes: Int64? = nil,
         safeReclaimableBytes: Int64? = nil,
         bytesByRule: [String: Int64],
-        toolByRule: [String: String]
+        toolByRule: [String: String],
+        excludedGuidanceRuleIDs: [String]? = nil
     ) {
         self.dayKey = dayKey
         self.recordedAt = recordedAt
@@ -28,6 +32,7 @@ struct SizeSnapshot: Codable, Equatable, Sendable {
         self.safeReclaimableBytes = safeReclaimableBytes
         self.bytesByRule = bytesByRule
         self.toolByRule = toolByRule
+        self.excludedGuidanceRuleIDs = excludedGuidanceRuleIDs
     }
 }
 
@@ -70,8 +75,10 @@ final class SizeHistoryStore: @unchecked Sendable {
     static let overwriteWindowSeconds: TimeInterval = 6 * 3600
     static let maxRetentionDays = 90
     static let maxSnapshotCount = 200
-    /// Maximum age slack beyond 7 days before a previous snapshot is considered a recording gap.
-    static let baselineMaxAgeDays = 10
+    /// Inclusive age range around 7 days ago accepted as a valid 7-day comparison baseline.
+    static let baselineMinAgeDays = 6
+    static let baselineMaxAgeDays = 8
+    static let baselineTargetAgeDays = 7
 
     private let fileURL: URL
     private let lock = NSLock()
@@ -120,10 +127,17 @@ final class SizeHistoryStore: @unchecked Sendable {
     ) {
         var bytesByRule: [String: Int64] = [:]
         var toolByRule: [String: String] = [:]
+        var excludedGuidanceRuleIDs: Set<String> = []
+        var trackedTotalBytes: Int64 = 0
         var safeBytes: Int64 = 0
         for candidate in candidates {
+            if candidate.isGuidanceOnly {
+                excludedGuidanceRuleIDs.insert(candidate.ruleID)
+                continue
+            }
             bytesByRule[candidate.ruleID, default: 0] += candidate.reclaimableBytes
             toolByRule[candidate.ruleID] = candidate.toolName
+            trackedTotalBytes += candidate.reclaimableBytes
             if candidate.isEligibleForSafeReclaim {
                 safeBytes += candidate.reclaimableBytes
             }
@@ -132,12 +146,13 @@ final class SizeHistoryStore: @unchecked Sendable {
         let snapshot = SizeSnapshot(
             dayKey: Self.dayKey(for: now),
             recordedAt: now,
-            totalAIBytes: candidates.reduce(0) { $0 + $1.reclaimableBytes },
+            totalAIBytes: trackedTotalBytes,
             availableDiskBytes: availableDiskBytes,
             totalDiskBytes: totalDiskBytes,
             safeReclaimableBytes: safeBytes,
             bytesByRule: bytesByRule,
-            toolByRule: toolByRule
+            toolByRule: toolByRule,
+            excludedGuidanceRuleIDs: excludedGuidanceRuleIDs.isEmpty ? nil : excludedGuidanceRuleIDs.sorted()
         )
         record(snapshot, now: now)
     }
@@ -164,19 +179,28 @@ final class SizeHistoryStore: @unchecked Sendable {
         }
     }
 
-    /// Compares the latest snapshot against the snapshot from ~7 days ago (or the oldest snapshot
-    /// within the past 7 days if history is shorter). Returns `nil` when there is only a single
-    /// snapshot or when the previous snapshot is older than the recording-gap limit (10 days).
+    /// Compares the latest snapshot against an existing snapshot recorded 6 to 8 days earlier
+    /// (picking the one closest to 7 days ago). Returns `nil` when no snapshot exists in that
+    /// window so shallow history or recording gaps never display a synthetic delta or fire
+    /// a false rapid-growth alert.
     func weeklyGrowth(now: Date = Date()) -> GrowthSummary? {
         let list = lock.withLock { document.snapshots }
         guard list.count >= 2, let latest = list.last else { return nil }
         guard let baseline = Self.baselineSnapshot(in: list, latest: latest) else { return nil }
 
-        let delta = latest.totalAIBytes - baseline.totalAIBytes
-        let days = max(1, Calendar.current.dateComponents([.day], from: baseline.recordedAt, to: latest.recordedAt).day ?? 1)
+        let excludedRuleIDs = Set(latest.excludedGuidanceRuleIDs ?? [])
+            .union(baseline.excludedGuidanceRuleIDs ?? [])
+        let latestExcluded = excludedRuleIDs.reduce(Int64(0)) { $0 + (latest.bytesByRule[$1] ?? 0) }
+        let baselineExcluded = excludedRuleIDs.reduce(Int64(0)) { $0 + (baseline.bytesByRule[$1] ?? 0) }
+
+        let delta = (latest.totalAIBytes - latestExcluded) - (baseline.totalAIBytes - baselineExcluded)
+        let elapsedDays = Int((latest.recordedAt.timeIntervalSince(baseline.recordedAt) / 86_400).rounded())
+        let days = max(Self.baselineMinAgeDays, min(Self.baselineMaxAgeDays, elapsedDays))
 
         var toolDeltas: [String: Int64] = [:]
-        let allRuleIDs = Set(latest.bytesByRule.keys).union(baseline.bytesByRule.keys)
+        let allRuleIDs = Set(latest.bytesByRule.keys)
+            .union(baseline.bytesByRule.keys)
+            .subtracting(excludedRuleIDs)
         for ruleID in allRuleIDs {
             let diff = (latest.bytesByRule[ruleID] ?? 0) - (baseline.bytesByRule[ruleID] ?? 0)
             guard diff > 0 else { continue }
@@ -191,7 +215,7 @@ final class SizeHistoryStore: @unchecked Sendable {
         return GrowthSummary(deltaBytes: delta, daysCovered: days, topTools: topTools)
     }
 
-    /// 7-day AI cache delta in bytes (nil when no valid comparison baseline exists).
+    /// 7-day AI cache delta in bytes (`nil` when no snapshot exists 6–8 days before the latest).
     func sevenDayGrowthBytes(now: Date = Date()) -> Int64? {
         weeklyGrowth(now: now)?.deltaBytes
     }
@@ -200,21 +224,23 @@ final class SizeHistoryStore: @unchecked Sendable {
         let earlier = sorted.dropLast()
         guard !earlier.isEmpty else { return nil }
 
-        let targetDate = latest.recordedAt.addingTimeInterval(-7 * 86_400)
-        let maxAgeDate = latest.recordedAt.addingTimeInterval(-Double(baselineMaxAgeDays) * 86_400)
+        let minAgeSeconds = TimeInterval(baselineMinAgeDays) * 86_400
+        let maxAgeSeconds = TimeInterval(baselineMaxAgeDays) * 86_400
+        let targetAgeSeconds = TimeInterval(baselineTargetAgeDays) * 86_400
 
-        // 1. Prefer the snapshot closest to 7 days ago within [10d ago, 7d ago].
-        if let atSevenDays = earlier.last(where: { $0.recordedAt >= maxAgeDate && $0.recordedAt <= targetDate }) {
-            return atSevenDays
+        let inWindow = earlier.filter { snapshot in
+            let age = latest.recordedAt.timeIntervalSince(snapshot.recordedAt)
+            return age >= minAgeSeconds && age <= maxAgeSeconds
         }
 
-        // 2. Otherwise use the oldest snapshot within the last 7 days.
-        if let oldestRecent = earlier.first(where: { $0.recordedAt > targetDate }) {
-            return oldestRecent
+        return inWindow.min { lhs, rhs in
+            let lhsDistance = abs(latest.recordedAt.timeIntervalSince(lhs.recordedAt) - targetAgeSeconds)
+            let rhsDistance = abs(latest.recordedAt.timeIntervalSince(rhs.recordedAt) - targetAgeSeconds)
+            if lhsDistance != rhsDistance {
+                return lhsDistance < rhsDistance
+            }
+            return lhs.recordedAt > rhs.recordedAt
         }
-
-        // 3. Only stale snapshots (>10 days old) exist -> treat as recording gap, do not false-trigger.
-        return nil
     }
 
     static func dayKey(for date: Date) -> String {

@@ -155,10 +155,11 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
 
     private func updateStatusItemAppearance(alerts: [MonitorAlert]) {
         guard let button = statusItem.button else { return }
-        let hasAlert = !alerts.isEmpty
+        let iconAlerts = alerts.filter(\.highlightsStatusBarIcon)
+        let hasAlert = !iconAlerts.isEmpty
         button.image = StatusBarIcon.make(hasAlert: hasAlert)
         button.contentTintColor = nil
-        button.toolTip = alerts.first?.title ?? "Fukuro"
+        button.toolTip = iconAlerts.first?.title ?? alerts.first?.title ?? "Fukuro"
     }
 
     @objc private func togglePopover(_ sender: AnyObject?) {
