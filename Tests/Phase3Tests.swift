@@ -25,7 +25,7 @@ final class SizeHistoryStoreTests: XCTestCase {
         let now = Date()
 
         let oldDate = now.addingTimeInterval(-100 * 86_400)
-        let fiveDaysAgo = now.addingTimeInterval(-5 * 86_400)
+        let sevenDaysAgo = now.addingTimeInterval(-7 * 86_400)
         let yesterday = now.addingTimeInterval(-1 * 86_400)
         let twoHoursAgo = now.addingTimeInterval(-2 * 3600)
 
@@ -39,13 +39,13 @@ final class SizeHistoryStoreTests: XCTestCase {
         ), now: oldDate)
 
         store.record(SizeSnapshot(
-            dayKey: SizeHistoryStore.dayKey(for: fiveDaysAgo),
-            recordedAt: fiveDaysAgo,
+            dayKey: SizeHistoryStore.dayKey(for: sevenDaysAgo),
+            recordedAt: sevenDaysAgo,
             totalAIBytes: 2_000_000_000,
             availableDiskBytes: 50_000_000_000,
             bytesByRule: ["ollama.models": 2_000_000_000],
             toolByRule: ["ollama.models": "Ollama"]
-        ), now: fiveDaysAgo)
+        ), now: sevenDaysAgo)
 
         store.record(SizeSnapshot(
             dayKey: SizeHistoryStore.dayKey(for: yesterday),
@@ -114,6 +114,466 @@ final class SizeHistoryStoreTests: XCTestCase {
         ), now: now)
 
         XCTAssertNil(store.sevenDayGrowthBytes(now: now), "30-day gap must not be treated as 7-day rapid growth")
+    }
+
+    func testTodayOnlyHistoryProducesNoGrowthAndNoRapidGrowthAlert() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let gb = AlertThresholds.gigabyte
+        let store = SizeHistoryStore(fileURL: dir.appendingPathComponent("history.json"))
+        let now = Date()
+
+        store.record(SizeSnapshot(
+            dayKey: SizeHistoryStore.dayKey(for: now),
+            recordedAt: now,
+            totalAIBytes: 33 * gb,
+            availableDiskBytes: 15 * gb,
+            totalDiskBytes: 500 * gb,
+            safeReclaimableBytes: 12 * gb,
+            bytesByRule: ["ollama.models": 33 * gb],
+            toolByRule: ["ollama.models": "Ollama"]
+        ), now: now)
+
+        XCTAssertNil(store.weeklyGrowth(now: now))
+        XCTAssertNil(store.sevenDayGrowthBytes(now: now))
+
+        // Low disk and safe reclaimable alerts still evaluate normally without a 7-day baseline.
+        let evaluator = AlertEvaluator(thresholds: .default)
+        let output = evaluator.evaluate(
+            input: AlertEvaluationInput(
+                availableDiskBytes: 15 * gb,
+                totalDiskBytes: 500 * gb,
+                growthDeltaBytes: store.sevenDayGrowthBytes(now: now),
+                safeReclaimableBytes: 12 * gb
+            ),
+            previousState: AlertMonitorState(),
+            now: now
+        )
+        XCTAssertEqual(Set(output.activeAlerts.map(\.kind)), [.lowDiskSpace, .safeReclaimable])
+        XCTAssertFalse(output.activeAlerts.contains { $0.kind == .rapidAIGrowth })
+        XCTAssertFalse(output.alertsToNotify.contains { $0.kind == .rapidAIGrowth })
+    }
+
+    func testThreeDayHistoryProducesNoSevenDayGrowthAndNoRapidGrowthAlert() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let gb = AlertThresholds.gigabyte
+        let store = SizeHistoryStore(fileURL: dir.appendingPathComponent("history.json"))
+        let now = Date()
+
+        for (daysAgo, bytes) in [(3, 0 as Int64), (2, 1 * gb), (1, 10 * gb), (0, 33 * gb)] {
+            let date = now.addingTimeInterval(Double(-daysAgo) * 86_400)
+            store.record(SizeSnapshot(
+                dayKey: SizeHistoryStore.dayKey(for: date),
+                recordedAt: date,
+                totalAIBytes: bytes,
+                availableDiskBytes: 100 * gb,
+                totalDiskBytes: 500 * gb,
+                safeReclaimableBytes: 12 * gb,
+                bytesByRule: ["ollama.models": bytes],
+                toolByRule: ["ollama.models": "Ollama"]
+            ), now: date)
+        }
+
+        XCTAssertNil(store.weeklyGrowth(now: now), "3-day history must not display a 7-day diff")
+        XCTAssertNil(store.sevenDayGrowthBytes(now: now))
+
+        // Even if a prior rapidAIGrowth state was persisted, missing 7-day baseline clears it,
+        // while safeReclaimable continues to trigger from current values.
+        var previousState = AlertMonitorState()
+        previousState[.rapidAIGrowth] = AlertKindState(isActive: true, lastNotifiedAt: now.addingTimeInterval(-3600))
+
+        let evaluator = AlertEvaluator(thresholds: .default)
+        let output = evaluator.evaluate(
+            input: AlertEvaluationInput(
+                availableDiskBytes: 100 * gb,
+                totalDiskBytes: 500 * gb,
+                growthDeltaBytes: store.sevenDayGrowthBytes(now: now),
+                safeReclaimableBytes: 12 * gb
+            ),
+            previousState: previousState,
+            now: now
+        )
+        XCTAssertEqual(output.activeAlerts.map(\.kind), [.safeReclaimable])
+        XCTAssertFalse(output.nextState[.rapidAIGrowth].isActive)
+    }
+
+    func testSevenDayBaselineWindowBoundariesAndClosestSelection() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let gb = AlertThresholds.gigabyte
+        let now = Date()
+
+        func makeStore(baselineDaysAgo: Double, baselineBytes: Int64, latestBytes: Int64) -> SizeHistoryStore {
+            let store = SizeHistoryStore(fileURL: dir.appendingPathComponent("h-\(UUID().uuidString).json"))
+            let baselineDate = now.addingTimeInterval(-baselineDaysAgo * 86_400)
+            store.record(SizeSnapshot(
+                dayKey: SizeHistoryStore.dayKey(for: baselineDate),
+                recordedAt: baselineDate,
+                totalAIBytes: baselineBytes,
+                availableDiskBytes: 100 * gb,
+                bytesByRule: ["ollama.models": baselineBytes],
+                toolByRule: ["ollama.models": "Ollama"]
+            ), now: baselineDate)
+            store.record(SizeSnapshot(
+                dayKey: SizeHistoryStore.dayKey(for: now),
+                recordedAt: now,
+                totalAIBytes: latestBytes,
+                availableDiskBytes: 90 * gb,
+                bytesByRule: ["ollama.models": latestBytes],
+                toolByRule: ["ollama.models": "Ollama"]
+            ), now: now)
+            return store
+        }
+
+        // 5 days ago -> outside [6, 8] -> nil
+        XCTAssertNil(makeStore(baselineDaysAgo: 5, baselineBytes: 10 * gb, latestBytes: 20 * gb).weeklyGrowth(now: now))
+        // 6 days ago -> inside [6, 8] -> valid
+        let atSix = try XCTUnwrap(makeStore(baselineDaysAgo: 6, baselineBytes: 10 * gb, latestBytes: 20 * gb).weeklyGrowth(now: now))
+        XCTAssertEqual(atSix.deltaBytes, 10 * gb)
+        XCTAssertTrue(atSix.diffLabel.hasPrefix("7日前から +"))
+        // 7 days ago -> inside [6, 8] -> valid & triggers rapid growth alert
+        let sevenDayStore = makeStore(baselineDaysAgo: 7, baselineBytes: 20 * gb, latestBytes: 33 * gb)
+        let atSeven = try XCTUnwrap(sevenDayStore.weeklyGrowth(now: now))
+        XCTAssertEqual(atSeven.deltaBytes, 13 * gb)
+        XCTAssertEqual(atSeven.daysCovered, 7)
+        XCTAssertEqual(sevenDayStore.sevenDayGrowthBytes(now: now), 13 * gb)
+        let evalOut = AlertEvaluator(thresholds: .default).evaluate(
+            input: AlertEvaluationInput(
+                availableDiskBytes: 100 * gb,
+                totalDiskBytes: 500 * gb,
+                growthDeltaBytes: sevenDayStore.sevenDayGrowthBytes(now: now),
+                safeReclaimableBytes: 0
+            ),
+            previousState: AlertMonitorState(),
+            now: now
+        )
+        XCTAssertEqual(evalOut.activeAlerts.map(\.kind), [.rapidAIGrowth])
+        // 8 days ago -> inside [6, 8] -> valid
+        let atEight = try XCTUnwrap(makeStore(baselineDaysAgo: 8, baselineBytes: 10 * gb, latestBytes: 18 * gb).weeklyGrowth(now: now))
+        XCTAssertEqual(atEight.deltaBytes, 8 * gb)
+        // 9 days ago -> outside [6, 8] -> nil
+        XCTAssertNil(makeStore(baselineDaysAgo: 9, baselineBytes: 10 * gb, latestBytes: 20 * gb).weeklyGrowth(now: now))
+
+        // When multiple snapshots exist in [6, 8] days ago, pick the one closest to 7 days ago.
+        let multiStore = SizeHistoryStore(fileURL: dir.appendingPathComponent("multi.json"))
+        for (daysAgo, bytes) in [(8.0, 5 * gb), (7.0, 12 * gb), (6.0, 2 * gb), (0.0, 20 * gb)] {
+            let t = now.addingTimeInterval(-daysAgo * 86_400)
+            multiStore.record(SizeSnapshot(
+                dayKey: SizeHistoryStore.dayKey(for: t),
+                recordedAt: t,
+                totalAIBytes: bytes,
+                availableDiskBytes: 100 * gb,
+                bytesByRule: ["ollama.models": bytes],
+                toolByRule: ["ollama.models": "Ollama"]
+            ), now: t)
+        }
+        XCTAssertEqual(multiStore.sevenDayGrowthBytes(now: now), 8 * gb)
+    }
+
+    @MainActor
+    func testPopoverViewModelDoesNotShowGrowthOrRapidAlertWithoutSevenDayBaseline() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let gb = AlertThresholds.gigabyte
+        let dummyURL = dir.appendingPathComponent("item")
+        let candidates = [
+            CleanupCandidate(
+                id: "safe-cache",
+                ruleID: "npm.cache",
+                toolName: "npm",
+                title: "npm キャッシュ",
+                detail: "",
+                category: .devRuntime,
+                tier: .safe,
+                urls: [dummyURL],
+                reclaimableBytes: 12 * gb,
+                lastUsed: nil,
+                methods: [.trash],
+                hostProcess: nil,
+                reason: .cache
+            ),
+            CleanupCandidate(
+                id: "ollama-model",
+                ruleID: "ollama.models",
+                toolName: "Ollama",
+                title: "llama3",
+                detail: "",
+                category: .localModel,
+                tier: .redownloadable,
+                urls: [dummyURL],
+                reclaimableBytes: 21 * gb,
+                lastUsed: nil,
+                methods: [.trash],
+                hostProcess: nil,
+                reason: .model
+            ),
+        ]
+
+        let suiteName = "fukuro-test-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        // Seed a 2-day-old 0-byte snapshot (reproducing the shallow-history symptom).
+        let historyStore = SizeHistoryStore(fileURL: dir.appendingPathComponent("history.json"))
+        let twoDaysAgo = Date().addingTimeInterval(-2 * 86_400)
+        historyStore.record(SizeSnapshot(
+            dayKey: SizeHistoryStore.dayKey(for: twoDaysAgo),
+            recordedAt: twoDaysAgo,
+            totalAIBytes: 0,
+            availableDiskBytes: 200 * gb,
+            bytesByRule: [:],
+            toolByRule: [:]
+        ), now: twoDaysAgo)
+
+        let viewModel = PopoverViewModel(
+            preferences: FukuroPreferences(defaults: defaults),
+            ledger: TrashLedger(
+                fileURL: dir.appendingPathComponent("ledger.json"),
+                trashDirectory: dir.appendingPathComponent("trash", isDirectory: true)
+            ),
+            runner: StubAutoRunner(),
+            aiScanProvider: { _ in
+                AsyncStream { continuation in
+                    for c in candidates { continuation.yield(c) }
+                    continuation.finish()
+                }
+            },
+            runningSnapshotProvider: { .empty },
+            historyStore: historyStore,
+            autoCleanupLogStore: AutoCleanupLogStore(fileURL: dir.appendingPathComponent("auto-log.json")),
+            unknownCacheProvider: { _ in [] },
+            duplicateModelProvider: { [] }
+        )
+
+        viewModel.startAIScan()
+        await viewModel.waitForAIScanAndDiscovery()
+
+        XCTAssertNil(viewModel.growthSummary, "No 6–8 day baseline exists, so growthSummary must be nil")
+        XCTAssertFalse(viewModel.activeAlerts.contains { $0.kind == .rapidAIGrowth })
+        XCTAssertTrue(viewModel.activeAlerts.contains { $0.kind == .safeReclaimable })
+        XCTAssertFalse(viewModel.hasStatusBarAlert, "safeReclaimable alone must not turn the menu bar icon orange")
+    }
+
+    func testGuidanceOnlyCandidatesAreExcludedFromGrowthAndRapidGrowthAlert() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let gb = AlertThresholds.gigabyte
+        let dummyURL = dir.appendingPathComponent("item")
+        let store = SizeHistoryStore(fileURL: dir.appendingPathComponent("history.json"))
+        let now = Date()
+        let sevenDaysAgo = now.addingTimeInterval(-7 * 86_400)
+
+        func makeCandidates(dockerBytes: Int64, npmBytes: Int64) -> [CleanupCandidate] {
+            [
+                CleanupCandidate(
+                    id: "docker.data",
+                    ruleID: "docker.data",
+                    toolName: "Docker",
+                    title: "Docker",
+                    detail: "",
+                    category: .container,
+                    tier: .caution,
+                    urls: [dummyURL],
+                    reclaimableBytes: dockerBytes,
+                    lastUsed: nil,
+                    methods: [],
+                    hostProcess: nil,
+                    reason: .cache,
+                    isGuidanceOnly: true
+                ),
+                CleanupCandidate(
+                    id: "npm.cache",
+                    ruleID: "npm.cache",
+                    toolName: "npm",
+                    title: "npm キャッシュ",
+                    detail: "",
+                    category: .devRuntime,
+                    tier: .safe,
+                    urls: [dummyURL],
+                    reclaimableBytes: npmBytes,
+                    lastUsed: nil,
+                    methods: [.trash],
+                    hostProcess: nil,
+                    reason: .cache
+                ),
+            ]
+        }
+
+        // 7 days ago: Docker 10 GB, npm 2 GB.
+        store.record(
+            candidates: makeCandidates(dockerBytes: 10 * gb, npmBytes: 2 * gb),
+            availableDiskBytes: 200 * gb,
+            totalDiskBytes: 500 * gb,
+            now: sevenDaysAgo
+        )
+        // Today: Docker grew +15 GB (25 GB), npm grew +1 GB (3 GB).
+        store.record(
+            candidates: makeCandidates(dockerBytes: 25 * gb, npmBytes: 3 * gb),
+            availableDiskBytes: 184 * gb,
+            totalDiskBytes: 500 * gb,
+            now: now
+        )
+
+        let growth = try XCTUnwrap(store.weeklyGrowth(now: now))
+        XCTAssertEqual(growth.deltaBytes, 1 * gb, "Docker guidance-only growth must be excluded from 7-day delta")
+        XCTAssertEqual(growth.topTools.map(\.tool), ["npm"])
+
+        let evalOut = AlertEvaluator(thresholds: .default).evaluate(
+            input: AlertEvaluationInput(
+                availableDiskBytes: 184 * gb,
+                totalDiskBytes: 500 * gb,
+                growthDeltaBytes: store.sevenDayGrowthBytes(now: now),
+                safeReclaimableBytes: 3 * gb
+            ),
+            previousState: AlertMonitorState(),
+            now: now
+        )
+        XCTAssertTrue(evalOut.activeAlerts.isEmpty, "Docker-only +15 GB jump must not fire rapidAIGrowth")
+    }
+
+    func testGuidanceOnlyExclusionAdjustsLegacyBaselineSnapshotCleanly() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let gb = AlertThresholds.gigabyte
+        let dummyURL = dir.appendingPathComponent("item")
+        let store = SizeHistoryStore(fileURL: dir.appendingPathComponent("history.json"))
+        let now = Date()
+        let sevenDaysAgo = now.addingTimeInterval(-7 * 86_400)
+
+        // Legacy snapshot from before this change still included docker.data in totalAIBytes & bytesByRule.
+        store.record(SizeSnapshot(
+            dayKey: SizeHistoryStore.dayKey(for: sevenDaysAgo),
+            recordedAt: sevenDaysAgo,
+            totalAIBytes: 15 * gb,
+            availableDiskBytes: 200 * gb,
+            bytesByRule: ["docker.data": 13 * gb, "npm.cache": 2 * gb],
+            toolByRule: ["docker.data": "Docker", "npm.cache": "npm"]
+        ), now: sevenDaysAgo)
+
+        // New snapshot excludes docker.data (now 20 GB) and tracks npm.cache (now 3 GB).
+        store.record(
+            candidates: [
+                CleanupCandidate(
+                    id: "docker.data",
+                    ruleID: "docker.data",
+                    toolName: "Docker",
+                    title: "Docker",
+                    detail: "",
+                    category: .container,
+                    tier: .caution,
+                    urls: [dummyURL],
+                    reclaimableBytes: 20 * gb,
+                    lastUsed: nil,
+                    methods: [],
+                    hostProcess: nil,
+                    reason: .cache,
+                    isGuidanceOnly: true
+                ),
+                CleanupCandidate(
+                    id: "npm.cache",
+                    ruleID: "npm.cache",
+                    toolName: "npm",
+                    title: "npm キャッシュ",
+                    detail: "",
+                    category: .devRuntime,
+                    tier: .safe,
+                    urls: [dummyURL],
+                    reclaimableBytes: 3 * gb,
+                    lastUsed: nil,
+                    methods: [.trash],
+                    hostProcess: nil,
+                    reason: .cache
+                ),
+            ],
+            availableDiskBytes: 190 * gb,
+            totalDiskBytes: 500 * gb,
+            now: now
+        )
+
+        let growth = try XCTUnwrap(store.weeklyGrowth(now: now))
+        XCTAssertEqual(growth.deltaBytes, 1 * gb, "Legacy baseline's docker.data bytes must be subtracted so delta matches npm growth only")
+        XCTAssertEqual(growth.topTools.map(\.tool), ["npm"])
+    }
+
+    @MainActor
+    func testGuidanceOnlyRemainsInAITotalBytesWhileExcludedFromGrowth() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let gb = AlertThresholds.gigabyte
+        let dummyURL = dir.appendingPathComponent("item")
+        let candidates = [
+            CleanupCandidate(
+                id: "docker.data",
+                ruleID: "docker.data",
+                toolName: "Docker",
+                title: "Docker",
+                detail: "",
+                category: .container,
+                tier: .caution,
+                urls: [dummyURL],
+                reclaimableBytes: 14 * gb,
+                lastUsed: nil,
+                methods: [],
+                hostProcess: nil,
+                reason: .cache,
+                isGuidanceOnly: true
+            ),
+            CleanupCandidate(
+                id: "npm.cache",
+                ruleID: "npm.cache",
+                toolName: "npm",
+                title: "npm キャッシュ",
+                detail: "",
+                category: .devRuntime,
+                tier: .safe,
+                urls: [dummyURL],
+                reclaimableBytes: 2 * gb,
+                lastUsed: nil,
+                methods: [.trash],
+                hostProcess: nil,
+                reason: .cache
+            ),
+        ]
+
+        let suiteName = "fukuro-test-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let historyStore = SizeHistoryStore(fileURL: dir.appendingPathComponent("history.json"))
+        let viewModel = PopoverViewModel(
+            preferences: FukuroPreferences(defaults: defaults),
+            ledger: TrashLedger(
+                fileURL: dir.appendingPathComponent("ledger.json"),
+                trashDirectory: dir.appendingPathComponent("trash", isDirectory: true)
+            ),
+            runner: StubAutoRunner(),
+            aiScanProvider: { _ in
+                AsyncStream { continuation in
+                    for c in candidates { continuation.yield(c) }
+                    continuation.finish()
+                }
+            },
+            runningSnapshotProvider: { .empty },
+            historyStore: historyStore,
+            autoCleanupLogStore: AutoCleanupLogStore(fileURL: dir.appendingPathComponent("auto-log.json")),
+            unknownCacheProvider: { _ in [] },
+            duplicateModelProvider: { [] }
+        )
+
+        viewModel.startAIScan()
+        await viewModel.waitForAIScanAndDiscovery()
+
+        XCTAssertEqual(viewModel.aiTotalBytes, 16 * gb, "AI・開発 total must continue to include guidance-only items")
+        XCTAssertEqual(historyStore.allSnapshots.last?.totalAIBytes, 2 * gb, "History tracking must exclude guidance-only items")
+        XCTAssertEqual(historyStore.allSnapshots.last?.excludedGuidanceRuleIDs, ["docker.data"])
     }
 
     func testLoadsLegacyArrayHistoryFormatAndPersistsAlertState() throws {
@@ -428,6 +888,36 @@ final class AlertEvaluatorTests: XCTestCase {
         XCTAssertTrue(out3.activeAlerts.isEmpty)
     }
 
+    func testOnlyLowDiskSpaceHighlightsStatusBarIcon() {
+        XCTAssertTrue(MonitorAlert.Kind.lowDiskSpace.highlightsStatusBarIcon)
+        XCTAssertFalse(MonitorAlert.Kind.rapidAIGrowth.highlightsStatusBarIcon)
+        XCTAssertFalse(MonitorAlert.Kind.safeReclaimable.highlightsStatusBarIcon)
+
+        let evaluator = AlertEvaluator(thresholds: .default)
+        let nonUrgent = evaluator.evaluate(
+            input: AlertEvaluationInput(
+                availableDiskBytes: 200 * gb,
+                totalDiskBytes: 500 * gb,
+                growthDeltaBytes: 8 * gb,
+                safeReclaimableBytes: 15 * gb
+            ),
+            previousState: AlertMonitorState()
+        )
+        XCTAssertEqual(Set(nonUrgent.activeAlerts.map(\.kind)), [.rapidAIGrowth, .safeReclaimable])
+        XCTAssertFalse(nonUrgent.activeAlerts.contains(where: \.highlightsStatusBarIcon))
+
+        let lowDisk = evaluator.evaluate(
+            input: AlertEvaluationInput(
+                availableDiskBytes: 15 * gb,
+                totalDiskBytes: 500 * gb,
+                growthDeltaBytes: nil,
+                safeReclaimableBytes: 0
+            ),
+            previousState: AlertMonitorState()
+        )
+        XCTAssertTrue(lowDisk.activeAlerts.contains(where: \.highlightsStatusBarIcon))
+    }
+
     @MainActor
     func testBackgroundMonitorScheduleDueLogic() {
         let now = Date()
@@ -573,7 +1063,6 @@ final class AutoCleanupEngineTests: XCTestCase {
         }
 
         let engine = AutoCleanupEngine(
-            planner: CleanupPlanner(runner: StubAutoRunner()),
             executor: executor,
             logStore: logStore,
             minimumTotalBytes: 0
@@ -625,7 +1114,6 @@ final class AutoCleanupEngineTests: XCTestCase {
 
         // Default 100 MB floor skips tiny caches.
         let engine = AutoCleanupEngine(
-            planner: CleanupPlanner(runner: StubAutoRunner()),
             executor: executor,
             logStore: logStore
         )
@@ -726,7 +1214,7 @@ final class CodexSessionsAnalyzerTests: XCTestCase {
         let active = candidates.first { $0.reason == .cache }
 
         XCTAssertNotNil(orphan)
-        XCTAssertEqual(orphan?.tier, .safe)
+        XCTAssertEqual(orphan?.tier, .caution)
         XCTAssertEqual(orphan?.urls.count, 2)
         XCTAssertTrue(orphan?.title.contains("DeletedApp") == true)
 

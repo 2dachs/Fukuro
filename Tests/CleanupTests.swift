@@ -398,7 +398,11 @@ final class PopoverViewModelCleanupTests: XCTestCase {
                     continuation.finish()
                 }
             },
-            runningSnapshotProvider: { .empty }
+            runningSnapshotProvider: { .empty },
+            historyStore: SizeHistoryStore(fileURL: root.appendingPathComponent("history.json")),
+            autoCleanupLogStore: AutoCleanupLogStore(fileURL: root.appendingPathComponent("auto-log.json")),
+            unknownCacheProvider: { _ in [] },
+            duplicateModelProvider: { [] }
         )
     }
 
@@ -448,7 +452,7 @@ final class PopoverViewModelCleanupTests: XCTestCase {
         XCTAssertEqual(vm.safeReclaimableBytes, 50)
 
         var planned: [CleanupPlanItem] = []
-        vm.onCleanupRequested = { items, _ in planned = items }
+        vm.onCleanupRequested = { planned = $0 }
         vm.requestCleanup(vm.candidates)
         XCTAssertEqual(planned.count, 1)
         XCTAssertTrue(vm.isAIInteractionLocked, "locked while the confirmation sheet is open")

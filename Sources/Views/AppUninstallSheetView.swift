@@ -16,7 +16,7 @@ struct AppUninstallSheetView: View {
                 Text("「\(appItem.name)」をゴミ箱に移動")
                     .font(.headline)
                 Text("関連ファイルもまとめて移動できます。不要な項目のチェックを外してください。")
-                    .font(.caption)
+                    .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -26,7 +26,7 @@ struct AppUninstallSheetView: View {
                     ProgressView()
                         .controlSize(.small)
                     Text("関連ファイルを検索中…")
-                        .font(.caption)
+                        .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
@@ -37,31 +37,27 @@ struct AppUninstallSheetView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: 6) {
                                     Text(row.candidate.url.lastPathComponent)
-                                        .font(.caption)
+                                        .font(.system(size: 12))
                                         .lineLimit(1)
                                     if row.candidate.isAppBundle {
-                                        Text("本体")
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
+                                        Badge(text: "本体", color: .secondary)
                                     } else if !row.candidate.isHighConfidence {
-                                        Text("名前一致")
-                                            .font(.caption2)
-                                            .foregroundStyle(.orange)
+                                        Badge(text: "名前一致", color: .orange)
                                     }
                                     Spacer(minLength: 4)
                                     Text(ByteFormat.string(from: row.candidate.byteCount))
-                                        .font(.caption2)
+                                        .font(.system(size: 11))
                                         .foregroundStyle(.secondary)
                                         .monospacedDigit()
                                 }
                                 Text("\(row.candidate.category) · \(row.candidate.url.path)")
-                                    .font(.system(size: 10))
+                                    .font(.system(size: 11))
                                     .foregroundStyle(.tertiary)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
                                 if let warning = row.candidate.selectionWarning {
                                     Text(warning)
-                                        .font(.system(size: 10))
+                                        .font(.system(size: 11))
                                         .foregroundStyle(.orange)
                                         .lineLimit(2)
                                 }
@@ -73,21 +69,26 @@ struct AppUninstallSheetView: View {
                 }
                 .listStyle(.bordered)
 
-                Text("選択中 \(selectedCount) 件 · \(ByteFormat.string(from: selectedBytes))")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("選択中 \(selectedCount) 件 · \(ByteFormat.string(from: selectedBytes))")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    Text("※ ゴミ箱を空にするまで空き容量は増えません。")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
             }
 
             HStack {
                 Spacer()
-                Button("ゴミ箱に移動") {
-                    onConfirm(rows.filter(\.isSelected).map(\.candidate.url))
-                }
-                .disabled(isLoading || !rows.contains(where: \.isSelected))
                 Button("キャンセル", action: onCancel)
                     // Esc cancels; Enter also cancels (safe default — delete requires a click).
                     .keyboardShortcut(.cancelAction)
                     .keyboardShortcut(.defaultAction)
+                Button("ゴミ箱に移動（\(ByteFormat.string(from: selectedBytes))）") {
+                    onConfirm(rows.filter(\.isSelected).map(\.candidate.url))
+                }
+                .disabled(isLoading || !rows.contains(where: \.isSelected))
             }
         }
         .padding(16)

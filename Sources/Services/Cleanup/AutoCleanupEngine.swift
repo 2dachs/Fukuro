@@ -62,7 +62,7 @@ final class AutoCleanupLogStore: @unchecked Sendable {
         self.entries = Self.load(from: fileURL)
     }
 
-    static func makeDefault(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> AutoCleanupLogStore {
+    static func makeDefault(home: URL = AppSupportStorage.defaultHome) -> AutoCleanupLogStore {
         AutoCleanupLogStore(fileURL: AppSupportStorage.resolveFileURL(named: AppSupportStorage.autoCleanupLogFilename, home: home))
     }
 
@@ -159,25 +159,23 @@ struct AutoCleanupEngine: Sendable {
     /// Minimum total reclaimable bytes across eligible rules before auto-cleanup executes (100 MB).
     static let defaultMinimumTotalBytes: Int64 = 100_000_000
 
-    let planner: CleanupPlanner
     let executor: any CleanupExecuting
     let logStore: AutoCleanupLogStore
     let minimumTotalBytes: Int64
 
     init(
-        planner: CleanupPlanner,
         executor: any CleanupExecuting,
         logStore: AutoCleanupLogStore,
         minimumTotalBytes: Int64 = defaultMinimumTotalBytes
     ) {
-        self.planner = planner
         self.executor = executor
         self.logStore = logStore
         self.minimumTotalBytes = minimumTotalBytes
     }
 
-    /// Filters candidates to strictly opt-in, `.safe`-tier, non-running items and executes cleanup
-    /// only when the combined reclaimable size meets `minimumTotalBytes`.
+    /// Filters candidates to strictly opt-in, `.safe`-tier, non-running items and moves them to the
+    /// Trash only when their combined size meets `minimumTotalBytes`. Official commands delete in
+    /// place, so unattended runs never use them; those stay behind the manual confirmation sheet.
     func run(
         candidates: [CleanupCandidate],
         enabledRuleIDs: Set<String>,
@@ -191,9 +189,11 @@ struct AutoCleanupEngine: Sendable {
         }
         guard !eligible.isEmpty else { return CleanupReport(results: []) }
 
-        let planItems = planner.plan(eligible, running: running).filter {
-            $0.method != nil && !$0.isHostRunning
-        }
+        let planItems = eligible
+            .filter { $0.methods.contains(.trash) && !running.matches($0.hostProcess) }
+            .map {
+                CleanupPlanItem(candidate: $0, method: .trash, fallback: nil, isHostRunning: false, unavailableReason: nil)
+            }
         guard !planItems.isEmpty else { return CleanupReport(results: []) }
 
         let totalReclaimable = planItems.reduce(Int64(0)) { $0 + $1.candidate.reclaimableBytes }
@@ -204,7 +204,7 @@ struct AutoCleanupEngine: Sendable {
         let report = await executor.execute(planItems)
         let ruleIDByCandidateID = Dictionary(uniqueKeysWithValues: planItems.map { ($0.candidate.id, $0.candidate.ruleID) })
 
-        let logEntries = report.results.map { result -> AutoCleanupLogEntry in
+        let logEntries = report.results.filter { $0.skippedReason == nil }.map { result -> AutoCleanupLogEntry in
             var freed: Int64 = 0
             var trashed: Int64 = 0
             var error: String?
@@ -214,6 +214,7 @@ struct AutoCleanupEngine: Sendable {
             case .unchanged: break
             case .failed(let message): error = message
             }
+            error = error ?? result.failureNote
             return AutoCleanupLogEntry(
                 id: UUID().uuidString,
                 date: now,

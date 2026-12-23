@@ -2,7 +2,7 @@ import Foundation
 
 /// `~/.codex/sessions/YYYY/MM/DD/*.jsonl`:
 /// Groups sessions by recorded `cwd`. Sessions whose project under `$HOME` no longer exists
-/// are promoted to `.safe` / `.orphanData`; active sessions remain grouped as `.caution`.
+/// are labelled `.orphanData` but stay `.caution`: they are still conversation history.
 struct CodexSessionsAnalyzer: CandidateAnalyzer {
     func analyze(rule: CleanupRule, root: URL, context: AnalyzerContext) -> [CleanupCandidate] {
         let fm = FileManager.default
@@ -68,7 +68,7 @@ struct CodexSessionsAnalyzer: CandidateAnalyzer {
                 key: "orphan:" + cwd,
                 title: "\(name)（削除済みのプロジェクト）",
                 detail: "元のプロジェクト \(cwd) は存在しません（\(files.count) 件のセッション）",
-                tier: .safe,
+                tier: .caution,
                 urls: files.map(\.url),
                 bytes: totalBytes,
                 lastUsed: latest,

@@ -1,6 +1,6 @@
 import Foundation
 
-struct UnknownCacheItem: Identifiable, Equatable, Sendable {
+struct UnknownCacheItem: Identifiable, Equatable, Codable, Sendable {
     let url: URL
     let name: String
     let parentLabel: String
@@ -8,6 +8,69 @@ struct UnknownCacheItem: Identifiable, Equatable, Sendable {
     let lastModified: Date?
 
     var id: String { url.standardizedFileURL.path }
+}
+
+/// Measuring every unclassified cache takes far longer than the rest of a scan, so the result
+/// is saved and reused for a day.
+final class UnknownCacheStore: @unchecked Sendable {
+    static let maxAge: TimeInterval = 24 * 3600
+
+    private struct Snapshot: Codable {
+        let scannedAt: Date
+        let items: [UnknownCacheItem]
+    }
+
+    private let fileURL: URL
+    private let lock = NSLock()
+
+    init(fileURL: URL) {
+        self.fileURL = fileURL
+    }
+
+    static func makeDefault(home: URL = AppSupportStorage.defaultHome) -> UnknownCacheStore {
+        UnknownCacheStore(fileURL: AppSupportStorage.resolveFileURL(named: AppSupportStorage.unknownCachesFilename, home: home))
+    }
+
+    /// Saved results when younger than a day, otherwise `discover()`. Ignored paths, newly added
+    /// rules and deleted folders are applied on every read.
+    func items(
+        rules: [CleanupRule],
+        home: URL,
+        ignored: Set<String>,
+        now: Date = Date(),
+        discover: () -> [UnknownCacheItem]
+    ) -> [UnknownCacheItem] {
+        lock.lock()
+        defer { lock.unlock() }
+
+        let all: [UnknownCacheItem]
+        if let saved = load(), (0..<Self.maxAge).contains(now.timeIntervalSince(saved.scannedAt)) {
+            all = saved.items
+        } else {
+            all = discover()
+            save(Snapshot(scannedAt: now, items: all))
+        }
+
+        let covered = rules.flatMap { RulePackLoader.expandedURLs(for: $0, home: home) }
+        return all.filter { item in
+            !ignored.contains(item.id)
+                && FileManager.default.fileExists(atPath: item.url.path)
+                && !covered.contains {
+                    PathMatching.isSameOrDescendant(item.url, of: $0) || PathMatching.isSameOrDescendant($0, of: item.url)
+                }
+        }
+    }
+
+    private func load() -> Snapshot? {
+        guard let data = try? Data(contentsOf: fileURL) else { return nil }
+        return try? JSONDecoder().decode(Snapshot.self, from: data)
+    }
+
+    private func save(_ snapshot: Snapshot) {
+        guard let data = try? JSONEncoder().encode(snapshot) else { return }
+        try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: fileURL, options: .atomic)
+    }
 }
 
 /// Discovers large cache directories not covered by any active rule.
@@ -62,7 +125,7 @@ struct UnknownCacheDiscoverer: Sendable {
         }
 
         var seen = Set<String>()
-        var results: [UnknownCacheItem] = []
+        var pending: [(url: URL, name: String, parentLabel: String)] = []
 
         for item in candidates {
             let standardized = item.url.standardizedFileURL
@@ -76,17 +139,42 @@ struct UnknownCacheDiscoverer: Sendable {
                     || PathMatching.isSameOrDescendant(covered, of: standardized)
             }
             guard !isCovered else { continue }
+            pending.append((standardized, item.name, item.parentLabel))
+        }
 
-            let measurement = DirectoryMeasurer.measure(standardized, fileManager: fileManager)
-            guard measurement.bytes >= minimumBytes else { continue }
+        guard !pending.isEmpty else { return [] }
 
-            results.append(UnknownCacheItem(
-                url: standardized,
+        let lock = NSLock()
+        var results: [UnknownCacheItem] = []
+
+        let measureOne: (Int, FileManager) -> Void = { index, workerFM in
+            let item = pending[index]
+            let measurement = DirectoryMeasurer.measure(item.url, fileManager: workerFM)
+            guard measurement.bytes >= minimumBytes else { return }
+            let found = UnknownCacheItem(
+                url: item.url,
                 name: item.name,
                 parentLabel: item.parentLabel,
                 bytes: measurement.bytes,
                 lastModified: measurement.lastModified
-            ))
+            )
+            lock.withLock { results.append(found) }
+        }
+
+        if pending.count > 1 && fileManager === FileManager.default {
+            let workerCount = min(4, pending.count)
+            DispatchQueue.concurrentPerform(iterations: workerCount) { workerID in
+                let workerFM = FileManager()
+                var index = workerID
+                while index < pending.count {
+                    measureOne(index, workerFM)
+                    index += workerCount
+                }
+            }
+        } else {
+            for index in pending.indices {
+                measureOne(index, fileManager)
+            }
         }
 
         return results.sorted { $0.bytes > $1.bytes }

@@ -125,18 +125,39 @@ struct DuplicateModelAnalyzer: Sendable {
 
         var hasher = SHA256()
         let chunk = partialHashChunkSize
+        let bufferSize = 1024 * 1024
+
+        func hashRange(byteCount: Int64) -> Bool {
+            var remaining = byteCount
+            while remaining > 0 {
+                let toRead = Int(min(Int64(bufferSize), remaining))
+                let readCount: Int = autoreleasepool {
+                    guard let data = try? handle.read(upToCount: toRead), !data.isEmpty else {
+                        return 0
+                    }
+                    hasher.update(data: data)
+                    return data.count
+                }
+                guard readCount > 0 else { return remaining == 0 }
+                remaining -= Int64(readCount)
+            }
+            return true
+        }
 
         if fileSize <= Int64(chunk * 2) {
-            while let data = try? handle.read(upToCount: 1024 * 1024), !data.isEmpty {
-                hasher.update(data: data)
+            while true {
+                let readCount: Int = autoreleasepool {
+                    guard let data = try? handle.read(upToCount: bufferSize), !data.isEmpty else { return 0 }
+                    hasher.update(data: data)
+                    return data.count
+                }
+                if readCount == 0 { break }
             }
         } else {
-            guard let head = try? handle.read(upToCount: chunk), !head.isEmpty else { return nil }
-            hasher.update(data: head)
+            guard hashRange(byteCount: Int64(chunk)) else { return nil }
             do {
                 try handle.seek(toOffset: UInt64(fileSize - Int64(chunk)))
-                guard let tail = try handle.read(upToCount: chunk), !tail.isEmpty else { return nil }
-                hasher.update(data: tail)
+                guard hashRange(byteCount: Int64(chunk)) else { return nil }
             } catch {
                 return nil
             }

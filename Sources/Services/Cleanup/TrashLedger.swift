@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 struct TrashLedgerEntry: Codable, Equatable, Sendable {
@@ -8,6 +9,11 @@ struct TrashLedgerEntry: Codable, Equatable, Sendable {
     let batchID: String?
     let batchTitle: String?
     let itemCount: Int?
+    /// Identity of the item inside the Trash. A path alone is not enough: after the user empties
+    /// the Trash, a different item with the same name can appear at the same path.
+    var fileNumber: UInt64? = nil
+    var createdAt: Double? = nil
+    var addedToTrashAt: Double? = nil
 
     init(
         originalPath: String,
@@ -25,6 +31,26 @@ struct TrashLedgerEntry: Codable, Equatable, Sendable {
         self.batchID = batchID
         self.batchTitle = batchTitle
         self.itemCount = itemCount
+    }
+}
+
+struct TrashItemIdentity: Equatable, Sendable {
+    let fileNumber: UInt64
+    let createdAt: Double
+    let addedToTrashAt: Double?
+
+    static func read(atPath path: String) -> TrashItemIdentity? {
+        var info = stat()
+        guard lstat(path, &info) == 0 else { return nil }
+        let birth = info.st_birthtimespec
+        // A fresh URL so no cached resource value from before a move is returned.
+        let added = try? URL(fileURLWithPath: path)
+            .resourceValues(forKeys: [.addedToDirectoryDateKey]).addedToDirectoryDate
+        return TrashItemIdentity(
+            fileNumber: UInt64(info.st_ino),
+            createdAt: Double(birth.tv_sec) + Double(birth.tv_nsec) / 1_000_000_000,
+            addedToTrashAt: added?.timeIntervalSince1970
+        )
     }
 }
 
@@ -60,7 +86,7 @@ final class TrashLedger: @unchecked Sendable {
         self.fileManager = fileManager
     }
 
-    static func makeDefault(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> TrashLedger {
+    static func makeDefault(home: URL = AppSupportStorage.defaultHome) -> TrashLedger {
         TrashLedger(
             fileURL: AppSupportStorage.resolveFileURL(named: AppSupportStorage.trashLedgerFilename, home: home),
             trashDirectory: home.appendingPathComponent(".Trash")
@@ -72,16 +98,40 @@ final class TrashLedger: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         var current = load()
         current.removeAll { existing in entries.contains { $0.trashPath == existing.trashPath } }
-        current.append(contentsOf: entries)
+        current.append(contentsOf: entries.map(stamped))
         save(current)
     }
 
-    /// Drops entries that are no longer in the Trash (emptied or put back) and returns the rest.
+    private func stamped(_ entry: TrashLedgerEntry) -> TrashLedgerEntry {
+        guard let identity = TrashItemIdentity.read(atPath: entry.trashPath) else { return entry }
+        var copy = entry
+        copy.fileNumber = identity.fileNumber
+        copy.createdAt = identity.createdAt
+        copy.addedToTrashAt = identity.addedToTrashAt
+        return copy
+    }
+
+    /// True only when the item at `trashPath` is the very one Fukuro put there. Entries written
+    /// by older versions carry no identity and are never treated as Fukuro's.
+    private func isStillOurs(_ entry: TrashLedgerEntry) -> Bool {
+        guard isInsideTrash(entry.trashPath),
+              let fileNumber = entry.fileNumber, let createdAt = entry.createdAt,
+              let current = TrashItemIdentity.read(atPath: entry.trashPath),
+              current.fileNumber == fileNumber,
+              abs(current.createdAt - createdAt) < 0.001 else { return false }
+        if let added = entry.addedToTrashAt, let now = current.addedToTrashAt {
+            // Put back by the user and trashed again by hand: that is now the user's item.
+            return abs(now - added) < 1
+        }
+        return true
+    }
+
+    /// Drops entries that are no longer in the Trash (emptied, put back or replaced) and returns the rest.
     @discardableResult
     func pruneAndLoad() -> [TrashLedgerEntry] {
         lock.lock(); defer { lock.unlock() }
         let current = load()
-        let alive = current.filter { isInsideTrash($0.trashPath) && itemExists(atPath: $0.trashPath) }
+        let alive = current.filter(isStillOurs)
         if alive.count != current.count { save(alive) }
         return alive
     }
@@ -125,8 +175,7 @@ final class TrashLedger: @unchecked Sendable {
         var result = PurgeResult(freedBytes: 0, failedCount: 0)
 
         for entry in load() {
-            guard isInsideTrash(entry.trashPath) else { continue }
-            guard itemExists(atPath: entry.trashPath) else { continue }
+            guard isStillOurs(entry) else { continue }
             do {
                 try fileManager.removeItem(atPath: entry.trashPath)
                 result.freedBytes += entry.bytes
@@ -143,11 +192,6 @@ final class TrashLedger: @unchecked Sendable {
         let standardized = URL(fileURLWithPath: path).standardizedFileURL
         guard standardized.path != trashDirectory.path else { return false }
         return PathMatching.isSameOrDescendant(standardized, of: trashDirectory)
-    }
-
-    private func itemExists(atPath path: String) -> Bool {
-        // `fileExists` follows symlinks; a dangling link in the Trash still counts.
-        (try? fileManager.attributesOfItem(atPath: path)) != nil
     }
 
     private func load() -> [TrashLedgerEntry] {

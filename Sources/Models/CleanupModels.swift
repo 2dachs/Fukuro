@@ -30,8 +30,8 @@ enum SafetyTier: Int, Comparable, Sendable {
     var label: String {
         switch self {
         case .safe: return "安全"
-        case .redownloadable: return "再DL可"
-        case .caution: return "履歴注意"
+        case .redownloadable: return "再取得が必要"
+        case .caution: return "履歴が消える"
         }
     }
 
@@ -175,16 +175,24 @@ struct CleanupCandidate: Identifiable, Sendable, Hashable {
     var parentCleanupRoot: URL? = nil
     /// True for whole-environment stores (e.g. Docker disk image) that Fukuro displays for guidance only and never cleans.
     var isGuidanceOnly = false
+    /// Optional safe inspection commands shown with copy buttons for guidance-only candidates.
+    var guidanceCommands: [String] = []
+    /// True when cleaning removes only part of the measured size by an unknown amount
+    /// (`pnpm store prune`, `simctl delete unavailable`, …).
+    var isPartialReclaim = false
+    /// What cleaning really does, when the tier warning alone would be misleading.
+    var consequence: String? = nil
 
     var url: URL { urls[0] }
 
     var supportsAgeFilter: Bool { !units.isEmpty }
 
     /// Whether this candidate counts toward safe bulk cleanup, auto-clean, and safe reclaimable totals.
-    /// Excludes guidance-only items, dev artifacts, stale worktrees, and candidates without a runnable cleanup method.
+    /// Excludes guidance-only items, partial reclaims (size unknown), dev artifacts, stale worktrees, and candidates without a runnable cleanup method.
     var isEligibleForSafeReclaim: Bool {
         tier == .safe
             && !isGuidanceOnly
+            && !isPartialReclaim
             && !methods.isEmpty
             && reason != .devArtifact
             && reason != .staleWorktree
@@ -272,6 +280,15 @@ struct CleanupItemResult: Sendable, Equatable {
     let urls: [URL]
     let outcome: Outcome
     var skippedModifiedCount: Int = 0
+    /// Set when some of the item was cleaned and some could not be.
+    var failureNote: String? = nil
+    /// Set when the pre-run check decided not to touch the item at all.
+    var skippedReason: String? = nil
+
+    var failureMessage: String? {
+        if case .failed(let message) = outcome { return message }
+        return failureNote
+    }
 }
 
 struct CleanupReport: Sendable, Equatable {
@@ -296,14 +313,22 @@ struct CleanupReport: Sendable, Equatable {
     }
 
     var failures: [CleanupItemResult] {
-        results.filter {
-            if case .failed = $0.outcome { return true }
-            return false
-        }
+        results.filter { $0.failureMessage != nil }
+    }
+
+    var skipped: [CleanupItemResult] {
+        results.filter { $0.skippedReason != nil }
     }
 
     var summaryMessage: String {
         var parts: [String] = []
+        // Problems first so they are not cut off in the one-line status bar.
+        if let first = failures.first, let message = first.failureMessage {
+            parts.append("失敗 \(failures.count) 件（\(first.title): \(message)）")
+        }
+        if let first = skipped.first, let reason = first.skippedReason {
+            parts.append("\(skipped.count) 件は整理しませんでした（\(first.title): \(reason)）")
+        }
         if freedBytes > 0 {
             parts.append("\(ByteFormat.string(from: freedBytes)) を解放")
         }
@@ -313,15 +338,8 @@ struct CleanupReport: Sendable, Equatable {
         if skippedModifiedCount > 0 {
             parts.append("スキャン後に更新された \(skippedModifiedCount) 件を除外")
         }
-        if parts.isEmpty, failures.isEmpty {
+        if parts.isEmpty {
             parts.append("容量は変わりませんでした")
-        }
-        if let first = failures.first {
-            var text = "失敗 \(failures.count) 件"
-            if case .failed(let message) = first.outcome {
-                text += "（\(first.title): \(message)）"
-            }
-            parts.append(text)
         }
         return parts.joined(separator: " · ")
     }

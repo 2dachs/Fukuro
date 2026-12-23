@@ -4,7 +4,7 @@ struct PopoverView: View {
     @ObservedObject var viewModel: PopoverViewModel
 
     private let popoverWidth: CGFloat = 540
-    private let popoverMaxHeight: CGFloat = 300
+    private let listHeight: CGFloat = 330
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -13,57 +13,112 @@ struct PopoverView: View {
                 aiCacheBytes: viewModel.aiTotalBytes,
                 trashBytes: viewModel.ledgerBytes
             )
-            .onHover { isHovered in
-                viewModel.setOwlGuide(
-                    "空き容量と、Fukuro が見つけた AI キャッシュ・ゴミ箱の割合だよ",
-                    active: isHovered
-                )
+
+            // Active alerts are shown above the tabs so they are visible from either tab.
+            if !viewModel.activeAlerts.isEmpty || viewModel.userRulesWarning != nil {
+                alertsBanner
             }
 
             Picker("", selection: $viewModel.selectedTab) {
+                Text("AIキャッシュ").tag(PopoverTab.aiCache)
                 Text("ストレージ").tag(PopoverTab.storage)
-                Text("AIキャッシュ \(ByteFormat.string(from: viewModel.aiTotalBytes))").tag(PopoverTab.aiCache)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
 
-            if viewModel.selectedTab == .storage, viewModel.isScanning {
-                Text(scanProgressText)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+            if viewModel.selectedTab == .aiCache {
+                ScrollView {
+                    AICacheListView(viewModel: viewModel)
+                        .padding(.trailing, 4)
+                }
+                .frame(height: listHeight)
+            } else {
+                storageTabContent
             }
 
-            if case .failed(let message) = viewModel.scanState {
+            Divider()
+
+            statusFeedbackBar
+
+            footerBar
+        }
+        .padding(14)
+        .frame(width: popoverWidth)
+    }
+
+    private var alertsBanner: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let warning = viewModel.userRulesWarning {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.orange)
+                    Text("\(warning)。ユーザールールと自動クリーンは停止しています")
+                        .font(.system(size: 11))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            ForEach(viewModel.activeAlerts) { alert in
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.orange)
+                    Text(alert.message)
+                        .font(.system(size: 11))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.orange.opacity(0.13))
+        )
+    }
+
+    private var storageTabContent: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if viewModel.isScanning {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text(scanProgressText)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            } else if case .failed(let message) = viewModel.scanState {
                 Text(message)
-                    .font(.caption2)
+                    .font(.system(size: 11))
                     .foregroundStyle(.red)
                     .lineLimit(2)
-            }
-
-            if let deleteFeedback = viewModel.deleteFeedback {
-                Text(deleteFeedback.message)
-                    .font(.caption2)
-                    .foregroundStyle(deleteFeedback.isFailure ? .red : .secondary)
-                    .lineLimit(3)
-            }
-
-            if viewModel.selectedTab == .aiCache {
-                AppKitScrollView(maxHeight: popoverMaxHeight) {
-                    AICacheListView(viewModel: viewModel, width: popoverWidth - 24)
+            } else if viewModel.displayedFolders.isEmpty && viewModel.displayedFiles.isEmpty {
+                HStack(spacing: 8) {
+                    Text("ホームフォルダのスキャンは手動実行です")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("今すぐスキャン", action: viewModel.startScan)
+                        .buttonStyle(FukuroButtonStyle(role: .primary))
+                        .disabled(viewModel.isInteractionLocked)
                 }
-                .frame(height: popoverMaxHeight)
-            } else {
-            AppKitScrollView(maxHeight: popoverMaxHeight) {
+                .padding(10)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.secondary.opacity(0.08))
+                )
+            }
+
+            ScrollView {
                 HStack(alignment: .top, spacing: 12) {
                     TopItemsSection(
-                        title: "大きいフォルダ（ホーム直下の合計）",
+                        title: "大きいフォルダ（ホーム直下）",
                         items: viewModel.displayedFolders,
                         isDeletable: viewModel.isDeletable,
                         isInteractionLocked: viewModel.isInteractionLocked,
                         deletingItemID: viewModel.deletingItemID,
                         onRequestDelete: viewModel.requestDelete,
-                        onRevealInFinder: viewModel.revealInFinder,
-                        onGuideHover: { text, active in viewModel.setOwlGuide(text, active: active) }
+                        onRevealInFinder: viewModel.revealInFinder
                     )
 
                     Divider()
@@ -75,135 +130,136 @@ struct PopoverView: View {
                         isInteractionLocked: viewModel.isInteractionLocked,
                         deletingItemID: viewModel.deletingItemID,
                         onRequestDelete: viewModel.requestDelete,
-                        onRevealInFinder: viewModel.revealInFinder,
-                        onGuideHover: { text, active in viewModel.setOwlGuide(text, active: active) }
+                        onRevealInFinder: viewModel.revealInFinder
                     )
                 }
-                .frame(width: popoverWidth - 24)
+                .padding(.trailing, 4)
             }
-            .frame(height: popoverMaxHeight)
-            }
-
-            HStack(spacing: 8) {
-                AppKitActionButton(
-                    title: "再スキャン",
-                    isEnabled: viewModel.selectedTab == .aiCache
-                        ? !viewModel.isAIInteractionLocked
-                        : !viewModel.isInteractionLocked,
-                    isDestructive: false,
-                    onHoverChange: { viewModel.setOwlGuide("今のタブの内容を最新状態に調べ直すよ", active: $0) },
-                    action: viewModel.rescanActiveTab
-                )
-                .frame(width: 72, height: 24)
-
-                if viewModel.ledgerBytes > 0 {
-                    AppKitActionButton(
-                        title: "ゴミ箱を開く",
-                        isEnabled: true,
-                        isDestructive: false,
-                        onHoverChange: { viewModel.setOwlGuide("Finder でゴミ箱を開くよ。戻したいファイルはここから戻せるよ", active: $0) },
-                        action: viewModel.openTrash
-                    )
-                    .frame(width: 84, height: 24)
-                }
-
-                if viewModel.canPurgeLedger {
-                    AppKitActionButton(
-                        title: "ゴミ箱の \(ByteFormat.string(from: viewModel.ledgerBytes)) を完全削除",
-                        isEnabled: !viewModel.isAIInteractionLocked,
-                        isDestructive: true,
-                        onHoverChange: { viewModel.setOwlGuide("Fukuro がゴミ箱に入れた分だけを完全に消すよ。自分で捨てたファイルには触らないよ", active: $0) },
-                        action: viewModel.requestPurgeLedger
-                    )
-                    .frame(width: 168, height: 24)
-                }
-
-                Spacer()
-
-                Text(activeScanStatusText)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-
-            if viewModel.selectedTab == .storage, viewModel.skippedItemCount > 0, !viewModel.isScanning {
-                Text("\(viewModel.skippedItemCount) 項目をスキップしました（除外・読み取り不可など）")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-
-            owlGuideBar
-
-            Divider()
-
-            HStack {
-                AppKitActionButton(
-                    title: "設定…",
-                    isEnabled: true,
-                    isDestructive: false,
-                    onHoverChange: { viewModel.setOwlGuide("定期チェックや通知、自動クリーン、プロジェクトフォルダを設定できるよ", active: $0) },
-                    action: viewModel.openSettings
-                )
-                .frame(width: 64, height: 24)
-
-                Spacer()
-
-                AppKitActionButton(
-                    title: "終了",
-                    isEnabled: true,
-                    isDestructive: false,
-                    onHoverChange: { viewModel.setOwlGuide("Fukuro をメニューバーから終了するよ", active: $0) },
-                    action: viewModel.quit
-                )
-                .frame(width: 56, height: 24)
-            }
+            .frame(maxHeight: listHeight)
         }
-        .padding(12)
-        .frame(width: popoverWidth)
+        .frame(height: listHeight, alignment: .top)
     }
 
-    private var owlGuideBar: some View {
-        let isActive = viewModel.owlGuideText != nil
-        let message = viewModel.owlGuideText ?? defaultOwlMessage
-        return HStack(spacing: 6) {
-            Image(nsImage: StatusBarIcon.make(hasAlert: false))
-                .renderingMode(.template)
-                .resizable()
-                .frame(width: 14, height: 14)
-                .foregroundStyle(isActive ? Color.accentColor : Color.secondary)
-            Text(message)
-                .font(.system(size: 10.5))
-                .foregroundStyle(isActive ? .primary : .secondary)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
+    /// Fixed-slot bottom status/feedback line so messages never shift the list vertically.
+    private var statusFeedbackBar: some View {
+        HStack(spacing: 6) {
+            if let feedback = viewModel.deleteFeedback {
+                Image(systemName: feedback.isFailure ? "xmark.circle.fill" : "checkmark.circle.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(feedback.isFailure ? .red : .green)
+                Text(feedback.message)
+                    .font(.system(size: 11))
+                    .foregroundStyle(feedback.isFailure ? .red : .secondary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .help(feedback.message)
+                Spacer(minLength: 4)
+                Button {
+                    viewModel.dismissDeleteFeedback()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("メッセージを閉じる")
+            } else {
+                Image(nsImage: StatusBarIcon.make(hasAlert: false))
+                    .renderingMode(.template)
+                    .resizable()
+                    .frame(width: 13, height: 13)
+                    .foregroundStyle(.secondary)
+                Text(owlStatusMessage)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(isActive ? Color.accentColor.opacity(0.09) : Color.secondary.opacity(0.06))
-        )
+        .frame(minHeight: 18)
     }
 
-    private var defaultOwlMessage: String {
-        if viewModel.selectedTab == .storage, viewModel.isScanning {
-            return "ホー、ホームフォルダのすきまを調べているよ…"
+    private var footerBar: some View {
+        HStack(spacing: 8) {
+            Text(activeScanStatusText)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+
+            Button("再スキャン", action: viewModel.rescanActiveTab)
+                .buttonStyle(FukuroButtonStyle())
+                .disabled(
+                    viewModel.selectedTab == .aiCache
+                        ? viewModel.isAIInteractionLocked
+                        : viewModel.isInteractionLocked
+                )
+                .keyboardShortcut("r", modifiers: .command)
+
+            Spacer(minLength: 4)
+
+            if viewModel.ledgerBytes > 0 {
+                Button("ゴミ箱", action: viewModel.openTrash)
+                    .buttonStyle(FukuroButtonStyle())
+                    .help("Finder でゴミ箱を開く")
+            }
+
+            if viewModel.canPurgeLedger {
+                Button("完全削除…", action: viewModel.requestPurgeLedger)
+                    .buttonStyle(FukuroButtonStyle(role: .destructive))
+                    .disabled(viewModel.isAIInteractionLocked)
+                    .help("Fukuro がゴミ箱に入れた \(ByteFormat.string(from: viewModel.ledgerBytes)) のみ完全に削除")
+            }
+
+            Button("設定", action: viewModel.openSettings)
+                .buttonStyle(FukuroButtonStyle())
+                .keyboardShortcut(",", modifiers: .command)
+
+            Menu {
+                Button("Fukuro を終了", action: viewModel.quit)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 11, weight: .semibold))
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .frame(width: 24)
+            .accessibilityLabel("その他の操作")
         }
-        if viewModel.selectedTab == .aiCache, viewModel.isScanningAI {
-            return "ホー、AI ツールのキャッシュを探しているよ…"
+    }
+
+    private var owlStatusMessage: String {
+        if viewModel.selectedTab == .storage {
+            if viewModel.isScanning {
+                return "ホームフォルダのすきまを調べているよ…"
+            }
+            if viewModel.skippedItemCount > 0 {
+                return "\(viewModel.skippedItemCount) 項目をスキップしました（除外・読み取り不可など）"
+            }
+            if viewModel.displayedFolders.isEmpty && viewModel.displayedFiles.isEmpty {
+                return "必要なときだけホームフォルダをスキャンするよ"
+            }
+            return "行をクリックすると Finder で開けるよ"
         }
-        return "気になる項目にカーソルを合わせると、ここで説明するよ"
+        if viewModel.isScanningAI {
+            return viewModel.candidates.isEmpty
+                ? "AI ツールのキャッシュを探しているよ…"
+                : "前回の結果を表示しながら更新しているよ…"
+        }
+        if viewModel.candidates.isEmpty {
+            return "目立つキャッシュは見つからなかったよ"
+        }
+        return "整理は必ず確認画面のあとに実行するよ"
     }
 
     private var activeScanStatusText: String {
         if viewModel.selectedTab == .aiCache {
-            return viewModel.isScanningAI ? "スキャン中…（途中結果）" : "最終: \(viewModel.aiLastScanDateText)"
+            return viewModel.isScanningAI ? "更新中…" : "最終更新 \(viewModel.aiLastScanDateText)"
         }
-        return viewModel.isScanning ? "スキャン中…（途中結果）" : "最終: \(viewModel.lastScanDateText)"
+        return viewModel.isScanning ? "スキャン中…" : "最終更新 \(viewModel.lastScanDateText)"
     }
 
     private var scanProgressText: String {
         let folderName = viewModel.currentTopLevelName ?? "—"
-        return "スキャン済み: \(viewModel.scannedItemCount) 項目 / スキャン中: \(folderName)"
+        return "スキャン済み: \(viewModel.scannedItemCount) 項目（\(folderName)）"
     }
 }

@@ -183,10 +183,10 @@ final class OrphanAnalyzerTests: XCTestCase {
         XCTAssertEqual(result.count, 1)
         XCTAssertEqual(result.first?.urls.first?.lastPathComponent, "gone")
         XCTAssertEqual(result.first?.reason, .orphanData)
-        XCTAssertEqual(result.first?.tier, .safe)
+        XCTAssertEqual(result.first?.tier, .caution, "workspace storage holds chat history")
     }
 
-    func testClaudeProjectsUpgradeOnlyWhenRecordedCwdMatchesFolderName() throws {
+    func testClaudeProjectsLabelOrphanOnlyWhenRecordedCwdMatchesFolderName() throws {
         let home = try tempHome()
         defer { try? FileManager.default.removeItem(at: home) }
         let root = home.appendingPathComponent(".claude/projects")
@@ -207,7 +207,7 @@ final class OrphanAnalyzerTests: XCTestCase {
         let result = ClaudeProjectsAnalyzer().analyze(rule: r, root: root, context: AnalyzerContext(home: home))
         let byFolder = Dictionary(uniqueKeysWithValues: result.map { ($0.url.deletingLastPathComponent().lastPathComponent, $0) })
 
-        XCTAssertEqual(byFolder[ClaudeProjectsAnalyzer.encode(gone)]?.tier, .safe)
+        XCTAssertEqual(byFolder[ClaudeProjectsAnalyzer.encode(gone)]?.tier, .caution)
         XCTAssertEqual(byFolder[ClaudeProjectsAnalyzer.encode(gone)]?.reason, .orphanData)
         XCTAssertEqual(byFolder[ClaudeProjectsAnalyzer.encode(alive.path)]?.tier, .caution)
         XCTAssertEqual(byFolder[ClaudeProjectsAnalyzer.encode(alive.path) + "-x"]?.tier, .caution)

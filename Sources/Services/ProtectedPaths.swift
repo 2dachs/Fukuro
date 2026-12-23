@@ -17,6 +17,7 @@ struct ProtectedPaths: Sendable {
             "Music",
             "Public",
             "Applications",
+            ".claude",
         ]
         for name in homeChildNames {
             urls.append(home.appendingPathComponent(name, isDirectory: true).standardizedFileURL)

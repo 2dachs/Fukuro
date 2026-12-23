@@ -35,6 +35,9 @@ struct CleanupRule: Codable, Identifiable, Hashable, Sendable {
     let verified: String?
     var analyzer: String?
     var guidanceOnly: Bool? = nil
+    var guidanceCommands: [String]? = nil
+    var partial: Bool? = nil
+    var consequence: String? = nil
 
     var matcher: ToolProcessMatcher? {
         guard let process else { return nil }
@@ -67,6 +70,14 @@ enum RulePackError: Error, Equatable {
     case unsupportedSchema(Int)
 }
 
+/// The user's `rules.json` exists but cannot be used. Fukuro leaves the file untouched.
+struct UserRulesError: Error, LocalizedError, Equatable {
+    let path: String
+    var errorDescription: String? {
+        "\(path) を読み込めません。書式を確認してください（ファイルは変更していません）"
+    }
+}
+
 enum RulePackLoader {
     static let supportedSchemaVersion = 1
 
@@ -95,7 +106,9 @@ enum RulePackLoader {
         var rejected: [String] = []
         for rule in rules {
             let urls = expandedURLs(for: rule, home: guardian.home)
-            if !urls.isEmpty, urls.allSatisfy(guardian.isValidTarget) {
+            // A directory rule deletes its path as a whole; analyzers only scan inside theirs.
+            let isAllowed = rule.granularity == .directory ? guardian.isValidDeletionTarget : guardian.isValidTarget
+            if !urls.isEmpty, urls.allSatisfy(isAllowed) {
                 valid.append(rule)
             } else {
                 rejected.append(rule.id)
@@ -104,7 +117,7 @@ enum RulePackLoader {
         return (valid, rejected)
     }
 
-    static func defaultUserRulesURL(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
+    static func defaultUserRulesURL(home: URL = AppSupportStorage.defaultHome) -> URL {
         AppSupportStorage.resolveFileURL(named: AppSupportStorage.rulesFilename, home: home)
     }
 
@@ -116,14 +129,30 @@ enum RulePackLoader {
             builtin = pack.rules
         }
 
-        var user: [CleanupRule] = []
-        let userURL = userRulesURL ?? defaultUserRulesURL(home: home)
-        if let data = try? Data(contentsOf: userURL), let pack = try? decode(data) {
-            user = pack.rules
-        }
+        // An unreadable user file is reported separately (`userRulesProblem`), never overwritten.
+        let user = (try? readUserRules(at: userRulesURL ?? defaultUserRulesURL(home: home))) ?? []
 
         let merged = merge(builtin: builtin, user: user)
         return validated(merged, guardian: AICacheSafetyGuard(home: home)).valid
+    }
+
+    /// Empty when there is no user file; throws when there is one that cannot be read or decoded.
+    static func readUserRules(at url: URL) throws -> [CleanupRule] {
+        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+        do {
+            return try decode(Data(contentsOf: url)).rules
+        } catch {
+            throw UserRulesError(path: url.path)
+        }
+    }
+
+    static func userRulesProblem(home: URL = AppSupportStorage.defaultHome, userRulesURL: URL? = nil) -> String? {
+        do {
+            _ = try readUserRules(at: userRulesURL ?? defaultUserRulesURL(home: home))
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
     }
 
     /// Promotes a discovered directory into `rules.json` as a user-managed caution rule.
@@ -131,13 +160,13 @@ enum RulePackLoader {
     static func appendUserRule(
         for url: URL,
         name: String,
-        home: URL = FileManager.default.homeDirectoryForCurrentUser,
+        home: URL = AppSupportStorage.defaultHome,
         userRulesURL: URL? = nil
     ) throws -> CleanupRule? {
         let standardizedHome = home.standardizedFileURL
         let standardizedURL = url.standardizedFileURL
         let guardian = AICacheSafetyGuard(home: standardizedHome)
-        guard guardian.isValidTarget(standardizedURL) else { return nil }
+        guard guardian.isValidDeletionTarget(standardizedURL) else { return nil }
 
         let relativePath: String
         if standardizedURL.path.hasPrefix(standardizedHome.path + "/") {
@@ -156,10 +185,7 @@ enum RulePackLoader {
         let ruleID = "user.\(slug.isEmpty ? "cache" : slug)"
 
         let targetURL = userRulesURL ?? defaultUserRulesURL(home: standardizedHome)
-        var existingRules: [CleanupRule] = []
-        if let data = try? Data(contentsOf: targetURL), let pack = try? decode(data) {
-            existingRules = pack.rules
-        }
+        var existingRules = try readUserRules(at: targetURL)
 
         if existingRules.contains(where: { $0.paths.contains(relativePath) || $0.id == ruleID }) {
             return existingRules.first(where: { $0.paths.contains(relativePath) || $0.id == ruleID })

@@ -20,7 +20,8 @@
       "detail": "デバッグログとシェルのスナップショット",
       "process": {
         "names": [
-          "claude"
+          "claude",
+          "claude.exe"
         ]
       }
     },
@@ -42,7 +43,8 @@
       "detail": "ファイル編集の履歴",
       "process": {
         "names": [
-          "claude"
+          "claude",
+          "claude.exe"
         ]
       }
     },
@@ -60,7 +62,8 @@
       "detail": "プロジェクトごとの会話履歴",
       "process": {
         "names": [
-          "claude"
+          "claude",
+          "claude.exe"
         ]
       },
       "analyzer": "claude-projects"
@@ -208,7 +211,6 @@
       "category": "aiApp",
       "paths": [
         "~/.t3/caches",
-        "~/.t3/userdata/logs",
         "~/Library/Caches/t3code-updater"
       ],
       "tier": "safe",
@@ -219,7 +221,24 @@
         }
       ],
       "verified": "2026-12",
-      "detail": "キャッシュ・ログ・アップデータ"
+      "detail": "キャッシュ・アップデータ"
+    },
+    {
+      "id": "t3code.logs",
+      "tool": "T3 Code",
+      "category": "aiApp",
+      "paths": [
+        "~/.t3/userdata/logs"
+      ],
+      "tier": "caution",
+      "granularity": "directory",
+      "methods": [
+        {
+          "trash": true
+        }
+      ],
+      "verified": "2026-12",
+      "detail": "動作ログ（会話の内容を含みます）"
     },
     {
       "id": "t3code.worktrees",
@@ -327,7 +346,7 @@
       "paths": [
         "~/.gemini/tmp"
       ],
-      "tier": "safe",
+      "tier": "caution",
       "granularity": "directory",
       "methods": [
         {
@@ -335,7 +354,7 @@
         }
       ],
       "verified": "2026-12",
-      "detail": "一時ファイル",
+      "detail": "会話の記録と一時ファイル",
       "process": {
         "names": [
           "gemini"
@@ -557,7 +576,9 @@
         }
       ],
       "verified": "2026-12",
-      "detail": "どのプロジェクトからも使われていないパッケージだけを削除します"
+      "detail": "どのプロジェクトからも使われていないパッケージだけを削除します",
+      "partial": true,
+      "consequence": "未使用のパッケージだけを削除します。実際に減る量は表示サイズより少なくなります"
     },
     {
       "id": "yarn.cache",
@@ -633,7 +654,8 @@
         }
       ],
       "verified": "2026-12",
-      "detail": "ダウンロード済みのインストーラ"
+      "detail": "ダウンロード済みファイル（整理すると古いバージョンの本体も削除）",
+      "consequence": "brew cleanup は、ダウンロード済みファイルに加えてインストール済みソフトの古いバージョンも削除します"
     },
     {
       "id": "playwright.browsers",
@@ -741,7 +763,9 @@
         "bundleIDs": [
           "com.apple.dt.Xcode"
         ]
-      }
+      },
+      "partial": true,
+      "consequence": "使えなくなったシミュレータだけを削除します。実際に減る量は表示サイズより少なくなります"
     },
     {
       "id": "docker.data",
@@ -754,6 +778,10 @@
       "granularity": "directory",
       "methods": [],
       "guidanceOnly": true,
+      "guidanceCommands": [
+        "docker system df",
+        "docker volume ls"
+      ],
       "verified": "2026-12",
       "detail": "削除すると Docker 環境全体（イメージ・コンテナ・ボリューム等）が消えます。docker system df / docker volume ls で中身を確認し、ビルドキャッシュや未使用イメージから Docker 側のコマンドで整理してください"
     },
@@ -777,7 +805,7 @@
       "paths": [
         "~/Library/Application Support/Cursor/User/workspaceStorage"
       ],
-      "tier": "safe",
+      "tier": "caution",
       "granularity": "analyzer",
       "methods": [],
       "verified": "2026-12",
@@ -786,7 +814,8 @@
         "bundleIDs": [
           "com.todesktop.230313mzl4w4u92"
         ]
-      }
+      },
+      "detail": "ワークスペースの状態（チャット履歴を含みます）"
     },
     {
       "id": "vscode.workspaces",
@@ -795,7 +824,7 @@
       "paths": [
         "~/Library/Application Support/Code/User/workspaceStorage"
       ],
-      "tier": "safe",
+      "tier": "caution",
       "granularity": "analyzer",
       "methods": [],
       "verified": "2026-12",
@@ -804,7 +833,8 @@
         "bundleIDs": [
           "com.microsoft.VSCode"
         ]
-      }
+      },
+      "detail": "ワークスペースの状態（チャット履歴を含みます）"
     },
     {
       "id": "windsurf.workspaces",
@@ -813,7 +843,7 @@
       "paths": [
         "~/Library/Application Support/Windsurf/User/workspaceStorage"
       ],
-      "tier": "safe",
+      "tier": "caution",
       "granularity": "analyzer",
       "methods": [],
       "verified": "2026-12",
@@ -822,7 +852,8 @@
         "bundleIDs": [
           "com.exafunction.windsurf"
         ]
-      }
+      },
+      "detail": "ワークスペースの状態（チャット履歴を含みます）"
     },
     {
       "id": "cline.tasks",
@@ -936,14 +967,19 @@
             "clean",
             "-a",
             "-y"
+          ],
+          "binaryCandidates": [
+            "~/miniconda3/bin/conda",
+            "~/anaconda3/bin/conda",
+            "~/miniforge3/bin/conda",
+            "~/micromamba/bin/conda"
           ]
-        },
-        {
-          "trash": true
         }
       ],
       "verified": "2026-12",
-      "detail": "パッケージのキャッシュ"
+      "detail": "パッケージのキャッシュ",
+      "partial": true,
+      "consequence": "conda clean で未使用のパッケージと取得済みファイルを削除します。実際に減る量は表示サイズより少ない場合があります"
     }
   ]
 }

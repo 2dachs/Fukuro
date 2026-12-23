@@ -7,11 +7,11 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     private let statusItem: NSStatusItem
     private let popover: NSPopover
     private let viewModel: PopoverViewModel
-    private let hostingController: PopoverHostingController<PopoverView>
     private var outsideClickMonitors: [Any] = []
     private var appUninstallSheet: NSWindow?
     private var pendingDeleteAlert: NSAlert?
     private var sheetCloseObserver: NSObjectProtocol?
+    private var settingsCloseObserver: NSObjectProtocol?
     private var isPresentingDeleteConfirmation = false
     private var settingsWindow: NSWindow?
     private var alertCancellable: AnyCancellable?
@@ -21,7 +21,6 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         popover = NSPopover()
         let viewModel = PopoverViewModel()
         self.viewModel = viewModel
-        hostingController = PopoverHostingController(rootView: PopoverView(viewModel: viewModel))
         super.init()
 
         if let button = statusItem.button {
@@ -35,15 +34,14 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         popover.behavior = .transient
         popover.animates = true
         popover.delegate = self
-        popover.contentSize = NSSize(width: 540, height: 420)
-        popover.contentViewController = hostingController
+        popover.contentSize = NSSize(width: 540, height: 480)
 
         viewModel.onDeleteRequested = { [weak self] item in
             self?.presentDeleteConfirmation(for: item)
         }
 
-        viewModel.onCleanupRequested = { [weak self] items, preselectAll in
-            self?.presentCleanupSheet(items: items, preselectAll: preselectAll)
+        viewModel.onCleanupRequested = { [weak self] items in
+            self?.presentCleanupSheet(items: items)
         }
 
         viewModel.onPurgeLedgerRequested = { [weak self] bytes in
@@ -71,7 +69,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
 
         if ProcessInfo.processInfo.environment["FUKURO_BENCHMARK"] == "1" {
             runMemoryBenchmark()
-        } else if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+        } else {
             viewModel.startBackgroundMonitoring()
             checkPendingStagingBatches()
         }
@@ -99,17 +97,33 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
                 Task { @MainActor in
                     let trash = TrashService()
                     let ledger = TrashLedger.makeDefault()
+                    var failures: [String] = []
                     for batch in pending {
-                        try? await staging.trashBatch(batch, trash: trash, ledger: ledger)
+                        do {
+                            try await staging.trashBatch(batch, trash: trash, ledger: ledger)
+                        } catch {
+                            failures.append(batch.directoryURL.path)
+                        }
                     }
                     self.viewModel.refreshLedger()
+                    self.reportStagingFailures(failures, message: "ゴミ箱へ移動できませんでした")
                 }
             } else if response == .alertSecondButtonReturn {
-                for batch in pending {
-                    staging.restoreBatch(batch)
-                }
+                let failures = pending
+                    .filter { staging.restoreBatch($0).failed > 0 }
+                    .map(\.directoryURL.path)
+                self.reportStagingFailures(failures, message: "元の場所へ戻せないファイルがありました")
             }
         }
+    }
+
+    private func reportStagingFailures(_ paths: [String], message: String) {
+        guard !paths.isEmpty else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = message
+        alert.informativeText = "次の場所にファイルが残っています。\n" + paths.joined(separator: "\n")
+        alert.runModal()
     }
 
     private func runMemoryBenchmark() {
@@ -157,10 +171,11 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
 
     private func updateStatusItemAppearance(alerts: [MonitorAlert]) {
         guard let button = statusItem.button else { return }
-        let hasAlert = !alerts.isEmpty
+        let iconAlerts = alerts.filter(\.highlightsStatusBarIcon)
+        let hasAlert = !iconAlerts.isEmpty
         button.image = StatusBarIcon.make(hasAlert: hasAlert)
         button.contentTintColor = nil
-        button.toolTip = alerts.first?.title ?? "Fukuro"
+        button.toolTip = iconAlerts.first?.title ?? alerts.first?.title ?? "Fukuro"
     }
 
     @objc private func togglePopover(_ sender: AnyObject?) {
@@ -183,12 +198,16 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         if !popover.isShown {
             showPopover()
         } else {
-            hostingController.configurePopoverWindow()
+            configurePopoverWindow()
         }
     }
 
     private func showPopover(refreshOnAppear: Bool = true) {
         guard let button = statusItem.button else { return }
+
+        if popover.contentViewController == nil {
+            popover.contentViewController = NSHostingController(rootView: PopoverView(viewModel: viewModel))
+        }
 
         if refreshOnAppear {
             viewModel.onPopoverAppear()
@@ -198,8 +217,15 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         startOutsideClickMonitoring()
 
         DispatchQueue.main.async { [weak self] in
-            self?.hostingController.configurePopoverWindow()
+            self?.configurePopoverWindow()
         }
+    }
+
+    private func configurePopoverWindow() {
+        NSApp.activate(ignoringOtherApps: true)
+        guard let window = popover.contentViewController?.view.window else { return }
+        window.acceptsMouseMovedEvents = true
+        window.makeKeyAndOrderFront(nil)
     }
 
     func closePopover() {
@@ -211,7 +237,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     }
 
     func popoverWillShow(_ notification: Notification) {
-        hostingController.configurePopoverWindow()
+        configurePopoverWindow()
     }
 
     func popoverDidClose(_ notification: Notification) {
@@ -219,6 +245,8 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         // If the popover closed while a confirmation was up (e.g. Escape),
         // recover interaction lock and popover behavior.
         cancelPendingDeleteConfirmation()
+        // Release the SwiftUI view hierarchy while closed so resident memory stays minimal.
+        popover.contentViewController = nil
     }
 
     private func presentDeleteConfirmation(for item: FileItem) {
@@ -295,7 +323,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         window.beginSheet(sheet)
     }
 
-    private func presentCleanupSheet(items: [CleanupPlanItem], preselectAll: Bool) {
+    private func presentCleanupSheet(items: [CleanupPlanItem]) {
         guard let window = popover.contentViewController?.view.window, popover.isShown else {
             viewModel.cancelCleanup()
             return
@@ -309,7 +337,6 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         let sheetController = NSHostingController(
             rootView: CleanupConfirmSheetView(
                 items: items,
-                preselectAll: preselectAll,
                 onConfirm: { [weak self] selected in
                     self?.dismissAppUninstallSheet(confirming: true)
                     Task { await self?.viewModel.confirmCleanup(selected) }
@@ -396,6 +423,25 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         window.title = "Fukuro 設定"
         window.isReleasedWhenClosed = false
         window.center()
+
+        if let settingsCloseObserver {
+            NotificationCenter.default.removeObserver(settingsCloseObserver)
+        }
+        settingsCloseObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification,
+            object: window,
+            queue: .main
+        ) { [weak self, weak window] _ in
+            Task { @MainActor in
+                guard let self, let window, self.settingsWindow === window else { return }
+                self.settingsWindow = nil
+                if let observer = self.settingsCloseObserver {
+                    NotificationCenter.default.removeObserver(observer)
+                    self.settingsCloseObserver = nil
+                }
+            }
+        }
+
         settingsWindow = window
         window.makeKeyAndOrderFront(nil)
     }

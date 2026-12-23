@@ -21,7 +21,8 @@ struct WorkspaceStorageAnalyzer: CandidateAnalyzer {
                 key: entry.path,
                 title: "\(URL(fileURLWithPath: original).lastPathComponent)（削除済みのフォルダ）",
                 detail: "元のフォルダ \(original) は存在しません",
-                tier: .safe,
+                // Editors keep chat sessions in workspace storage, so this is history.
+                tier: .caution,
                 urls: [entry.standardizedFileURL],
                 bytes: bytes,
                 lastUsed: AnalyzerSupport.modificationDate(entry),
@@ -32,7 +33,8 @@ struct WorkspaceStorageAnalyzer: CandidateAnalyzer {
     }
 }
 
-/// `~/.claude/projects/<encoded cwd>`: shown as 履歴注意, upgraded to 安全 when the original project is gone.
+/// `~/.claude/projects/<encoded cwd>`: conversation history, so always 履歴注意. A project whose
+/// folder is gone is labelled as such but stays 履歴注意 (it may only have been renamed).
 /// `memory/` is always excluded so Claude Code's persistent memory is never trashed.
 /// Session `<uuid>.jsonl` and its matching `<uuid>/` folder (e.g. `subagents/`) are grouped as one atomic unit.
 struct ClaudeProjectsAnalyzer: CandidateAnalyzer {
@@ -58,7 +60,7 @@ struct ClaudeProjectsAnalyzer: CandidateAnalyzer {
                 key: project.path,
                 title: isOrphan ? "\(name)（削除済みのプロジェクト）" : name,
                 detail: isOrphan ? "元のプロジェクト \(projectPath ?? "") は存在しません" : (rule.detail ?? ""),
-                tier: isOrphan ? .safe : rule.tier,
+                tier: .caution,
                 urls: targets,
                 bytes: totalBytes,
                 lastUsed: latestModified,

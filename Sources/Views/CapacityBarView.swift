@@ -8,46 +8,51 @@ struct CapacityBarView: View {
 
     var body: some View {
         if let volumeInfo {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("空き \(ByteFormat.string(from: volumeInfo.availableCapacity))")
+                        .font(.system(size: 16, weight: .semibold))
+                        .monospacedDigit()
+                    Text("/ \(ByteFormat.string(from: volumeInfo.totalCapacity))")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                    Spacer(minLength: 4)
+                    if aiCacheBytes > 0 {
+                        Text("AI・開発 \(ByteFormat.string(from: aiCacheBytes))")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                    if trashBytes > 0 {
+                        Text("ゴミ箱 \(ByteFormat.string(from: trashBytes))")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                }
+
                 GeometryReader { geometry in
                     let widths = segmentWidths(for: volumeInfo, totalWidth: geometry.size.width)
                     ZStack(alignment: .leading) {
                         RoundedRectangle(cornerRadius: 3)
-                            .fill(Color.secondary.opacity(0.2))
+                            .fill(Color.secondary.opacity(0.18))
 
                         HStack(spacing: 0) {
-                            Rectangle().fill(Color.accentColor).frame(width: widths.normal)
-                            Rectangle().fill(Color.purple).frame(width: widths.ai)
-                            Rectangle().fill(Color.orange).frame(width: widths.trash)
+                            Rectangle().fill(Color.secondary.opacity(0.45)).frame(width: widths.normal)
+                            Rectangle().fill(Color.accentColor).frame(width: widths.ai)
+                            Rectangle().fill(Color.purple.opacity(0.8)).frame(width: widths.trash)
                         }
                         .clipShape(RoundedRectangle(cornerRadius: 3))
                     }
                 }
                 .frame(height: 6)
-
-                Text(caption(for: volumeInfo))
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
             }
         } else {
             Text("容量情報を取得できませんでした")
-                .font(.caption2)
+                .font(.system(size: 11))
                 .foregroundStyle(.secondary)
         }
-    }
-
-    private func caption(for info: VolumeInfo) -> String {
-        var text = "使用 \(ByteFormat.string(from: info.usedCapacity))"
-        if aiCacheBytes > 0 {
-            text += "（AI・開発 \(ByteFormat.string(from: aiCacheBytes))）"
-        }
-        text += "  ·  空き \(ByteFormat.string(from: info.availableCapacity))"
-        if trashBytes > 0 {
-            text += "  ·  ゴミ箱 \(ByteFormat.string(from: trashBytes))"
-        }
-        text += "  ·  合計 \(ByteFormat.string(from: info.totalCapacity))"
-        return text
     }
 
     private func segmentWidths(for info: VolumeInfo, totalWidth: CGFloat) -> (normal: CGFloat, ai: CGFloat, trash: CGFloat) {

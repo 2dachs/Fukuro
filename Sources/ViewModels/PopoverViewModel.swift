@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Foundation
 import ServiceManagement
 
@@ -17,28 +18,43 @@ final class PopoverViewModel: ObservableObject {
     @Published private(set) var deleteFeedback: DeleteFeedback?
     @Published private(set) var deletingItemID: String?
 
-    @Published var selectedTab: PopoverTab = .storage
+    @Published var selectedTab: PopoverTab = .aiCache
     @Published private(set) var aiScanState: ScanState = .idle
-    @Published private(set) var candidates: [CleanupCandidate] = []
-    @Published private(set) var runningSnapshot: RunningSnapshot = .empty
+    @Published private(set) var candidates: [CleanupCandidate] = [] {
+        didSet { rebuildDerivedAIState() }
+    }
+    @Published private(set) var runningSnapshot: RunningSnapshot = .empty {
+        didSet { rebuildDerivedAIState() }
+    }
     @Published private(set) var ledgerBytes: Int64 = 0
     @Published private(set) var aiLastScanDate: Date?
     @Published private(set) var isCleaning = false
     @Published private(set) var isAwaitingCleanupConfirmation = false
-    @Published var aiCategoryFilter: RuleCategory?
-    @Published var aiSortOrder: AISortOrder = .size
+    @Published var aiCategoryFilter: RuleCategory? {
+        didSet { rebuildDerivedAIState() }
+    }
+    @Published var aiSortOrder: AISortOrder = .size {
+        didSet { rebuildDerivedAIState() }
+    }
+    @Published private(set) var aiTotalBytes: Int64 = 0
+    @Published private(set) var safeCandidates: [CleanupCandidate] = []
+    @Published private(set) var safeReclaimableBytes: Int64 = 0
+    @Published private(set) var filteredCandidates: [CleanupCandidate] = []
+    @Published private(set) var suggestions: [Suggestion] = []
+    @Published private(set) var suggestionsTotalBytes: Int64 = 0
     @Published private(set) var growthSummary: GrowthSummary?
     @Published private(set) var unknownCaches: [UnknownCacheItem] = []
     @Published private(set) var duplicateModelGroups: [DuplicateModelGroup] = []
     @Published private(set) var activeAlerts: [MonitorAlert] = []
     @Published private(set) var autoCleanupLogs: [AutoCleanupLogEntry] = []
     @Published private(set) var autoCleanupLogSummaries: [AutoCleanupLogSummary] = []
-    @Published var owlGuideText: String?
+    /// Set while the user's rules.json cannot be read.
+    @Published private(set) var userRulesWarning: String?
 
     let preferences: FukuroPreferences
 
     var onDeleteRequested: ((FileItem) -> Void)?
-    var onCleanupRequested: (([CleanupPlanItem], _ preselectAll: Bool) -> Void)?
+    var onCleanupRequested: (([CleanupPlanItem]) -> Void)?
     var onPurgeLedgerRequested: ((Int64) -> Void)?
     var onOpenSettingsRequested: (() -> Void)?
     var onOpenLoginItemsSettings: (() -> Void)?
@@ -50,6 +66,7 @@ final class PopoverViewModel: ObservableObject {
         !protectedPaths.contains(url)
             && !exclusions.contains(url)
             && !PackagePaths.isInsidePackage(url)
+            && !AICacheSafetyGuard.holdsClaudeMemory(url, home: FileManager.default.homeDirectoryForCurrentUser)
     }
 
     private var allTopFolders: [FileItem] = []
@@ -73,9 +90,11 @@ final class PopoverViewModel: ObservableObject {
     private let notifier: any AlertNotifying
     private let unknownCacheProvider: @Sendable (Set<String>) -> [UnknownCacheItem]
     private let duplicateModelProvider: @Sendable () -> [DuplicateModelGroup]
+    private let userRulesProblemProvider: @Sendable () -> String?
     private let backgroundMonitor = BackgroundMonitor()
     private var aiScanTask: Task<Void, Never>?
     private var secondaryDiscoveryTask: Task<Void, Never>?
+    private var staleDaysCancellable: AnyCancellable?
 
     init(
         trashService: any TrashRecycling = TrashService(),
@@ -89,7 +108,8 @@ final class PopoverViewModel: ObservableObject {
         autoCleanupLogStore: AutoCleanupLogStore = .makeDefault(),
         notifier: any AlertNotifying = LocalNotifier(),
         unknownCacheProvider: (@Sendable (Set<String>) -> [UnknownCacheItem])? = nil,
-        duplicateModelProvider: (@Sendable () -> [DuplicateModelGroup])? = nil
+        duplicateModelProvider: (@Sendable () -> [DuplicateModelGroup])? = nil,
+        userRulesProblemProvider: @escaping @Sendable () -> String? = { RulePackLoader.userRulesProblem() }
     ) {
         self.trashService = trashService
         self.preferences = preferences ?? FukuroPreferences()
@@ -112,13 +132,22 @@ final class PopoverViewModel: ObservableObject {
                 home: home, rules: rules, projectRoots: options.projectRoots, staleDays: options.staleDays, running: options.running
             ).scan()
         }
+        self.userRulesProblemProvider = userRulesProblemProvider
+        let unknownStore = UnknownCacheStore.makeDefault()
         self.unknownCacheProvider = unknownCacheProvider ?? { ignored in
             let rules = RulePackLoader.loadDefault(home: home)
-            return UnknownCacheDiscoverer(home: home, rules: rules, ignoredPaths: ignored).discover()
+            return unknownStore.items(rules: rules, home: home, ignored: ignored) {
+                UnknownCacheDiscoverer(home: home, rules: rules).discover()
+            }
         }
         self.duplicateModelProvider = duplicateModelProvider ?? {
             DuplicateModelAnalyzer(home: home).findDuplicates()
         }
+        self.staleDaysCancellable = self.preferences.$staleDays
+            .dropFirst()
+            .sink { [weak self] _ in
+                Task { @MainActor in self?.rebuildDerivedAIState() }
+            }
     }
 
     struct ScanOptions: Sendable {
@@ -132,7 +161,11 @@ final class PopoverViewModel: ObservableObject {
         if let injectedExecutor { return injectedExecutor }
         let home = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL
         let projectRoots = preferences.projectRootURLs
-        return CleanupExecutor(
+        let disabled = preferences.disabledRuleIDs
+        let staleDays = preferences.staleDays
+        let provider = runningSnapshotProvider
+        let running: @Sendable () async -> RunningSnapshot = { await provider() }
+        var executor = CleanupExecutor(
             trash: trashService,
             runner: runner,
             ledger: ledger,
@@ -140,6 +173,17 @@ final class PopoverViewModel: ObservableObject {
                 Self.makeGuardian(home: home, rules: RulePackLoader.loadDefault(home: home), extraRoots: projectRoots)
             }
         )
+        executor.runningProvider = running
+        executor.rescan = { candidate in
+            await CandidateRevalidator(
+                home: home,
+                rules: RulePackLoader.loadDefault(home: home).filter { !disabled.contains($0.id) },
+                projectRoots: projectRoots,
+                staleDays: staleDays,
+                running: running
+            ).rescan(candidate)
+        }
+        return executor
     }
 
     nonisolated static func makeGuardian(home: URL, rules: [CleanupRule], extraRoots: [URL] = []) -> AICacheSafetyGuard {
@@ -160,32 +204,33 @@ final class PopoverViewModel: ObservableObject {
         isScanningAI || isCleaning || isAwaitingCleanupConfirmation || isDeleting
     }
 
-    var aiTotalBytes: Int64 {
-        candidates.reduce(0) { $0 + $1.reclaimableBytes }
+    var canPurgeLedger: Bool {
+        preferences.allowPurgingFukuroTrash && ledgerBytes > 0
     }
 
-    var safeCandidates: [CleanupCandidate] {
-        candidates.filter(\.isEligibleForSafeReclaim)
-    }
+    private func rebuildDerivedAIState() {
+        aiTotalBytes = candidates.reduce(0) { $0 + $1.reclaimableBytes }
+        let safe = candidates.filter(\.isEligibleForSafeReclaim)
+        safeCandidates = safe
+        safeReclaimableBytes = safe.reduce(0) { $0 + $1.reclaimableBytes }
 
-    var safeReclaimableBytes: Int64 {
-        safeCandidates.reduce(0) { $0 + $1.reclaimableBytes }
-    }
-
-    var filteredCandidates: [CleanupCandidate] {
         let filtered = candidates.filter { aiCategoryFilter == nil || $0.category == aiCategoryFilter }
         switch aiSortOrder {
         case .size:
-            return filtered.sorted { $0.reclaimableBytes > $1.reclaimableBytes }
+            filteredCandidates = filtered.sorted { $0.reclaimableBytes > $1.reclaimableBytes }
         case .oldest:
-            return filtered.sorted {
+            filteredCandidates = filtered.sorted {
                 ($0.lastUsed ?? .distantFuture) < ($1.lastUsed ?? .distantFuture)
             }
         }
-    }
 
-    var canPurgeLedger: Bool {
-        preferences.allowPurgingFukuroTrash && ledgerBytes > 0
+        let builtSuggestions = SuggestionEngine.make(
+            candidates,
+            staleDays: preferences.staleDays,
+            running: runningSnapshot
+        )
+        suggestions = builtSuggestions
+        suggestionsTotalBytes = builtSuggestions.reduce(0) { $0 + $1.totalBytes }
     }
 
     func isHostRunning(_ candidate: CleanupCandidate) -> Bool {
@@ -222,7 +267,7 @@ final class PopoverViewModel: ObservableObject {
 
         guard !hasStartedInitialScan else { return }
         hasStartedInitialScan = true
-        startScan()
+        // Home directory scan is intentionally manual-only to avoid heavy startup I/O.
         startAIScan()
     }
 
@@ -287,7 +332,8 @@ final class PopoverViewModel: ObservableObject {
         guard !isCleaning else { return }
         aiScanTask?.cancel()
         aiScanState = .scanning
-        candidates = []
+        userRulesWarning = userRulesProblemProvider()
+        // Keep previous candidates visible while rescanning and replace them once on completion.
         runningSnapshot = runningSnapshotProvider()
 
         let stream = aiScanProvider(ScanOptions(
@@ -301,9 +347,9 @@ final class PopoverViewModel: ObservableObject {
             for await candidate in stream {
                 guard !Task.isCancelled else { return }
                 found.append(candidate)
-                candidates = found
             }
             guard !Task.isCancelled else { return }
+            candidates = found
             aiScanState = .finished
             aiLastScanDate = Date()
             recordHistoryAndEvaluateAlerts(for: found, notify: false)
@@ -315,6 +361,10 @@ final class PopoverViewModel: ObservableObject {
 
     var hasWarningAlert: Bool {
         !activeAlerts.isEmpty
+    }
+
+    var hasStatusBarAlert: Bool {
+        activeAlerts.contains(where: \.highlightsStatusBarIcon)
     }
 
     func setNotificationClickHandler(_ handler: @escaping @MainActor @Sendable () -> Void) {
@@ -357,10 +407,11 @@ final class PopoverViewModel: ObservableObject {
         historyStore.recordBackgroundScanDate()
         recordHistoryAndEvaluateAlerts(for: found, notify: preferences.notificationsEnabled)
 
-        if preferences.autoCleanEnabled, !preferences.autoCleanRuleIDs.isEmpty {
+        userRulesWarning = userRulesProblemProvider()
+        // With an unreadable rules.json, rules the user disabled would run again, so hold off.
+        if preferences.autoCleanEnabled, !preferences.autoCleanRuleIDs.isEmpty, userRulesWarning == nil {
             let running = runningSnapshotProvider()
             let engine = AutoCleanupEngine(
-                planner: planner,
                 executor: makeExecutor(),
                 logStore: autoCleanupLogStore
             )
@@ -380,10 +431,14 @@ final class PopoverViewModel: ObservableObject {
 
     func runAutoCleanupNow() async {
         guard !isAIInteractionLocked, preferences.autoCleanEnabled, !preferences.autoCleanRuleIDs.isEmpty else { return }
+        userRulesWarning = userRulesProblemProvider()
+        if let userRulesWarning {
+            setDeleteFeedback(.failure("自動クリーンを停止しています: \(userRulesWarning)"))
+            return
+        }
         isCleaning = true
         runningSnapshot = runningSnapshotProvider()
         let engine = AutoCleanupEngine(
-            planner: planner,
             executor: makeExecutor(),
             logStore: autoCleanupLogStore
         )
@@ -488,23 +543,14 @@ final class PopoverViewModel: ObservableObject {
 
     // MARK: - Cleanup
 
-    var suggestions: [Suggestion] {
-        SuggestionEngine.make(candidates, staleDays: preferences.staleDays, running: runningSnapshot)
-    }
-
-    var suggestionsTotalBytes: Int64 {
-        suggestions.reduce(0) { $0 + $1.totalBytes }
-    }
-
-    /// `preselectAll`: the user explicitly chose this group (a suggestion card), so pre-check everything runnable.
-    func requestCleanup(_ selection: [CleanupCandidate], preselectAll: Bool = false) {
+    func requestCleanup(_ selection: [CleanupCandidate]) {
         let actionable = selection.filter { !$0.isGuidanceOnly }
         guard !isAIInteractionLocked, !actionable.isEmpty else { return }
         clearDeleteFeedback()
         runningSnapshot = runningSnapshotProvider()
         let items = planner.plan(actionable, running: runningSnapshot)
         isAwaitingCleanupConfirmation = true
-        onCleanupRequested?(items, preselectAll)
+        onCleanupRequested?(items)
     }
 
     func cancelCleanup() {
@@ -645,12 +691,8 @@ final class PopoverViewModel: ObservableObject {
         launchAtLogin.openSystemSettings()
     }
 
-    func setOwlGuide(_ text: String, active: Bool) {
-        if active {
-            owlGuideText = text
-        } else if owlGuideText == text {
-            owlGuideText = nil
-        }
+    func dismissDeleteFeedback() {
+        clearDeleteFeedback()
     }
 
     func quit() {
@@ -687,7 +729,11 @@ final class PopoverViewModel: ObservableObject {
 
     private func setDeleteFeedback(_ feedback: DeleteFeedback) {
         deleteFeedbackDismissTask?.cancel()
+        deleteFeedbackDismissTask = nil
         deleteFeedback = feedback
+
+        // Keep failure messages visible until the user explicitly dismisses them.
+        guard !feedback.isFailure else { return }
 
         deleteFeedbackDismissTask = Task {
             try? await Task.sleep(for: .seconds(4))

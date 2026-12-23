@@ -36,6 +36,7 @@ final class GuidanceOnlyRuleTests: XCTestCase {
         XCTAssertTrue(detail.contains("環境全体"))
         XCTAssertTrue(detail.contains("docker system df"))
         XCTAssertTrue(detail.contains("docker volume ls"))
+        XCTAssertEqual(docker.guidanceCommands, ["docker system df", "docker volume ls"])
     }
 
     func testGuidanceOnlyRuleStillMeasuresSizeButIsExcludedFromCleanupAutoCleanAndDefaultSelection() async throws {
@@ -89,7 +90,6 @@ final class GuidanceOnlyRuleTests: XCTestCase {
         let logStore = AutoCleanupLogStore(fileURL: home.appendingPathComponent("auto-log.json"))
         let executedBox = LockedFlag()
         let engine = AutoCleanupEngine(
-            planner: CleanupPlanner(runner: StubGuidanceRunner()),
             executor: StubGuidanceExecutor { _ in executedBox.setTrue() },
             logStore: logStore,
             minimumTotalBytes: 1
