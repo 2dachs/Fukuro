@@ -56,6 +56,7 @@ final class PopoverViewModel: ObservableObject {
     var onDeleteRequested: ((FileItem) -> Void)?
     var onCleanupRequested: (([CleanupPlanItem]) -> Void)?
     var onPurgeLedgerRequested: ((Int64) -> Void)?
+    private var purgeTargets: [TrashLedgerEntry] = []
     var onOpenSettingsRequested: (() -> Void)?
     var onOpenLoginItemsSettings: (() -> Void)?
 
@@ -555,6 +556,7 @@ final class PopoverViewModel: ObservableObject {
 
     func cancelCleanup() {
         isAwaitingCleanupConfirmation = false
+        purgeTargets = []
     }
 
     func confirmCleanup(_ items: [CleanupPlanItem]) async {
@@ -584,24 +586,33 @@ final class PopoverViewModel: ObservableObject {
     }
 
     func requestPurgeLedger() {
-        guard preferences.allowPurgingFukuroTrash, ledgerBytes > 0, !isAIInteractionLocked else { return }
+        guard preferences.allowPurgingFukuroTrash, !isAIInteractionLocked else { return }
+        // Fixed here so that only what the confirmation shows is deleted.
+        purgeTargets = ledger.pruneAndLoad()
+        ledgerBytes = purgeTargets.reduce(0) { $0 + $1.bytes }
+        guard ledgerBytes > 0 else { return }
         isAwaitingCleanupConfirmation = true
         onPurgeLedgerRequested?(ledgerBytes)
     }
 
     func confirmPurgeLedger() async {
         isAwaitingCleanupConfirmation = false
+        let targets = purgeTargets
+        purgeTargets = []
         guard preferences.allowPurgingFukuroTrash else { return }
 
         isCleaning = true
         let ledger = self.ledger
-        let result = await Task.detached { ledger.purge() }.value
+        let result = await Task.detached { ledger.purge(targets) }.value
         isCleaning = false
 
         refreshVolumeInfo()
         refreshLedger()
-        if result.failedCount > 0 {
-            setDeleteFeedback(.failure("\(ByteFormat.string(from: result.freedBytes)) を完全に削除しました（\(result.failedCount) 件は削除できませんでした）"))
+        var notes: [String] = []
+        if result.failedCount > 0 { notes.append("\(result.failedCount) 件は削除できませんでした") }
+        if result.keptCount > 0 { notes.append("\(result.keptCount) 件は内容が変わったか確認できないため、ゴミ箱に残しました") }
+        if !notes.isEmpty {
+            setDeleteFeedback(.failure("\(ByteFormat.string(from: result.freedBytes)) を完全に削除しました（\(notes.joined(separator: "、"))）"))
         } else {
             setDeleteFeedback(.success("\(ByteFormat.string(from: result.freedBytes)) を完全に削除しました"))
         }

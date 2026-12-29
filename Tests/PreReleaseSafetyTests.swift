@@ -159,6 +159,8 @@ final class TrashLedgerIdentityTests: XCTestCase {
         ledger.record([TrashLedgerEntry(originalPath: "/x/node_modules", trashPath: url.path, bytes: 10, date: Date())])
     }
 
+    private func purgeAll(_ ledger: TrashLedger) -> PurgeResult { ledger.purge(ledger.pruneAndLoad()) }
+
     func testSameNameTrashedByTheUserIsNeverPurged() throws {
         let home = try makeHome()
         defer { try? FileManager.default.removeItem(at: home) }
@@ -166,11 +168,12 @@ final class TrashLedgerIdentityTests: XCTestCase {
         try write(trashed.appendingPathComponent("fukuro.txt"))
         let ledger = ledger(home)
         record(ledger, trashed)
+        let targets = ledger.pruneAndLoad()
 
         try FileManager.default.removeItem(at: trashed) // the user empties the Trash
         try write(trashed.appendingPathComponent("mine.txt")) // and later trashes their own folder
 
-        XCTAssertEqual(ledger.purge().freedBytes, 0)
+        XCTAssertEqual(ledger.purge(targets).freedBytes, 0)
         XCTAssertTrue(exists(trashed.appendingPathComponent("mine.txt")))
         XCTAssertEqual(ledger.totalBytes, 0)
     }
@@ -183,12 +186,13 @@ final class TrashLedgerIdentityTests: XCTestCase {
         try write(trashed.appendingPathComponent("a"))
         let ledger = ledger(home)
         record(ledger, trashed)
+        let targets = ledger.pruneAndLoad()
 
         try FileManager.default.moveItem(at: trashed, to: restored)
         Thread.sleep(forTimeInterval: 1.5)
         try FileManager.default.moveItem(at: restored, to: trashed)
 
-        XCTAssertEqual(ledger.purge().freedBytes, 0)
+        XCTAssertEqual(ledger.purge(targets).freedBytes, 0)
         XCTAssertTrue(exists(trashed))
     }
 
@@ -200,8 +204,259 @@ final class TrashLedgerIdentityTests: XCTestCase {
         let legacy = "[{\"originalPath\":\"/x/old\",\"trashPath\":\"\(trashed.path)\",\"bytes\":5,\"date\":\"2026-12-01T00:00:00Z\"}]"
         try write(home.appendingPathComponent("ledger.json"), legacy)
 
-        XCTAssertEqual(ledger(home).purge().freedBytes, 0)
+        XCTAssertEqual(purgeAll(ledger(home)).freedBytes, 0)
         XCTAssertTrue(exists(trashed))
+    }
+
+    private func ledgerWithoutTrashedDate(_ home: URL) -> TrashLedger {
+        TrashLedger(
+            fileURL: home.appendingPathComponent("ledger.json"),
+            trashDirectory: home.appendingPathComponent(".Trash"),
+            readIdentity: { path in
+                TrashItemIdentity.read(atPath: path).map {
+                    TrashItemIdentity(fileNumber: $0.fileNumber, createdAt: $0.createdAt, addedToTrashAt: nil)
+                }
+            }
+        )
+    }
+
+    func testItemRecordedWithoutTrashedDateIsNotPurged() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let trashed = home.appendingPathComponent(".Trash/unknown-date")
+        try write(trashed)
+        record(ledgerWithoutTrashedDate(home), trashed)
+
+        XCTAssertEqual(purgeAll(ledger(home)).freedBytes, 0)
+        XCTAssertTrue(exists(trashed))
+    }
+
+    func testItemWhoseTrashedDateCannotBeReadNowIsNotPurged() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let trashed = home.appendingPathComponent(".Trash/unknown-date")
+        try write(trashed)
+        record(ledger(home), trashed)
+
+        XCTAssertEqual(ledgerWithoutTrashedDate(home).purge(ledger(home).pruneAndLoad()).freedBytes, 0)
+        XCTAssertTrue(exists(trashed))
+    }
+
+    func testUnreadableDateKeepsTheEntryForLater() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let trashed = home.appendingPathComponent(".Trash/mine")
+        try write(trashed)
+        record(ledger(home), trashed)
+
+        let blind = ledgerWithoutTrashedDate(home)
+        XCTAssertEqual(blind.totalBytes, 0)
+        XCTAssertEqual(blind.purge(ledger(home).pruneAndLoad()).keptCount, 1)
+        XCTAssertEqual(purgeAll(ledger(home)).freedBytes, 10)
+    }
+
+    func testTrashedAgainWithinASecondIsNotPurged() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let trashed = home.appendingPathComponent(".Trash/folder")
+        let restored = home.appendingPathComponent("folder")
+        try write(trashed.appendingPathComponent("a"))
+        let ledger = ledger(home)
+        record(ledger, trashed)
+        let targets = ledger.pruneAndLoad()
+
+        try FileManager.default.moveItem(at: trashed, to: restored)
+        try FileManager.default.moveItem(at: restored, to: trashed)
+
+        XCTAssertEqual(ledger.purge(targets).freedBytes, 0)
+        XCTAssertTrue(exists(trashed))
+    }
+
+    func testFolderChangedInsideTheTrashIsNotPurged() throws {
+        let changes: [(String, (URL) throws -> Void)] = [
+            ("added", { try write($0.appendingPathComponent("sub/mine.txt")) }),
+            ("edited", { try write($0.appendingPathComponent("sub/a"), "edited") }),
+            ("removed", { try FileManager.default.removeItem(at: $0.appendingPathComponent("sub/a")) }),
+        ]
+        for (name, change) in changes {
+            let home = try makeHome()
+            defer { try? FileManager.default.removeItem(at: home) }
+            let trashed = home.appendingPathComponent(".Trash/batch")
+            try write(trashed.appendingPathComponent("sub/a"))
+            try write(trashed.appendingPathComponent("b"))
+            let ledger = ledger(home)
+            record(ledger, trashed)
+            let targets = ledger.pruneAndLoad()
+            try change(trashed)
+
+            let result = ledger.purge(targets)
+            XCTAssertEqual(result.freedBytes, 0, name)
+            XCTAssertEqual(result.keptCount, 1, name)
+            XCTAssertTrue(exists(trashed.appendingPathComponent("b")), name)
+        }
+    }
+
+    func testOverwriteWithPreservedDateAndSizeIsNotPurged() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let trashed = home.appendingPathComponent(".Trash/folder")
+        let file = trashed.appendingPathComponent("a")
+        try write(file, "abcd")
+        let ledger = ledger(home)
+        record(ledger, trashed)
+        let targets = ledger.pruneAndLoad()
+
+        var before = stat()
+        XCTAssertEqual(lstat(file.path, &before), 0)
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.write(contentsOf: Data("efgh".utf8))
+        try handle.close()
+        var times = [before.st_atimespec, before.st_mtimespec]
+        XCTAssertEqual(utimensat(AT_FDCWD, file.path, &times, 0), 0)
+
+        XCTAssertEqual(ledger.purge(targets).keptCount, 1)
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "efgh")
+    }
+
+    /// Calls `hook` with every path whose identity is read.
+    private func hookedLedger(_ home: URL, hook: @escaping @Sendable (String) -> Void) -> TrashLedger {
+        TrashLedger(
+            fileURL: home.appendingPathComponent("ledger.json"),
+            trashDirectory: home.appendingPathComponent(".Trash"),
+            readIdentity: { path in
+                hook(path)
+                return TrashItemIdentity.read(atPath: path)
+            }
+        )
+    }
+
+    func testFileAddedWhileContentsAreCheckedSurvives() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let trashed = home.appendingPathComponent(".Trash/folder")
+        let mine = trashed.appendingPathComponent("mine.txt")
+        try write(trashed.appendingPathComponent("a"))
+        record(ledger(home), trashed)
+        let targets = ledger(home).pruneAndLoad()
+
+        // The first path other than the original means the check of the contents is starting.
+        let purging = hookedLedger(home) { path in
+            if path != trashed.path { try? write(mine) }
+        }
+        XCTAssertEqual(purging.purge(targets).freedBytes, 10)
+        XCTAssertTrue(exists(mine))
+    }
+
+    func testChangedItemGetsItsNameBack() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let trashed = home.appendingPathComponent(".Trash/folder")
+        try write(trashed.appendingPathComponent("a"))
+        let ledger = ledger(home)
+        record(ledger, trashed)
+        let targets = ledger.pruneAndLoad()
+        try write(trashed.appendingPathComponent("mine.txt"))
+
+        XCTAssertEqual(ledger.purge(targets).keptCount, 1)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: home.appendingPathComponent(".Trash").path), ["folder"])
+    }
+
+    func testSlowRecordDoesNotReplaceANewerOne() throws {
+        final class Once: @unchecked Sendable { var done = false }
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let trashed = home.appendingPathComponent(".Trash/folder")
+        try write(trashed.appendingPathComponent("a"))
+
+        let newer = ledger(home)
+        let once = Once()
+        let stale = TrashItemIdentity.read(atPath: trashed.path)
+        let slow = TrashLedger(
+            fileURL: home.appendingPathComponent("ledger.json"),
+            trashDirectory: home.appendingPathComponent(".Trash"),
+            readIdentity: { path in
+                guard !once.done else { return TrashItemIdentity.read(atPath: path) }
+                once.done = true
+                // While the first item is being read, another takes its place and is recorded.
+                try? FileManager.default.moveItem(at: trashed, to: home.appendingPathComponent("back"))
+                try? write(trashed.appendingPathComponent("b"))
+                newer.record([TrashLedgerEntry(originalPath: "/x", trashPath: path, bytes: 7, date: Date())])
+                return stale
+            }
+        )
+        record(slow, trashed)
+        XCTAssertEqual(newer.totalBytes, 7)
+    }
+
+    func testUnreadableLedgerIsNotOverwritten() throws {
+        let home = try makeHome()
+        let file = home.appendingPathComponent("ledger.json")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let trashed = home.appendingPathComponent(".Trash/mine")
+        let other = home.appendingPathComponent(".Trash/other")
+        try write(trashed)
+        try write(other)
+        let ledger = ledger(home)
+        record(ledger, trashed)
+
+        chmod(file.path, 0)
+        record(ledger, other)
+        XCTAssertEqual(ledger.totalBytes, 0)
+        chmod(file.path, 0o600)
+        XCTAssertEqual(ledger.pruneAndLoad().map(\.trashPath), [trashed.path])
+    }
+
+    func testUnreadableTrashKeepsTheEntryForLater() throws {
+        let home = try makeHome()
+        let trash = home.appendingPathComponent(".Trash")
+        defer {
+            chmod(trash.path, 0o700)
+            try? FileManager.default.removeItem(at: home)
+        }
+        let trashed = trash.appendingPathComponent("mine")
+        try write(trashed)
+        let ledger = ledger(home)
+        record(ledger, trashed)
+
+        chmod(trash.path, 0)
+        XCTAssertEqual(ledger.totalBytes, 0)
+        chmod(trash.path, 0o700)
+        XCTAssertEqual(ledger.totalBytes, 10)
+    }
+
+    func testAttributeAddedByMacOSAfterTrashingDoesNotBlockPurge() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let file = home.appendingPathComponent(".Trash/file")
+        let folder = home.appendingPathComponent(".Trash/folder")
+        try write(file)
+        try write(folder.appendingPathComponent("a"))
+        let ledger = ledger(home)
+        record(ledger, file)
+        record(ledger, folder)
+        let targets = ledger.pruneAndLoad()
+
+        for url in [file, folder] {
+            XCTAssertEqual(setxattr(url.path, "io.github.2dachs.fukuro.test", "x", 1, 0, 0), 0)
+        }
+
+        XCTAssertEqual(ledger.purge(targets).freedBytes, 20)
+        XCTAssertFalse(exists(file))
+        XCTAssertFalse(exists(folder))
+    }
+
+    func testLookingInsideWithFinderDoesNotBlockPurge() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let trashed = home.appendingPathComponent(".Trash/folder")
+        try write(trashed.appendingPathComponent("sub/a"))
+        let ledger = ledger(home)
+        record(ledger, trashed)
+        let targets = ledger.pruneAndLoad()
+        try write(trashed.appendingPathComponent(".DS_Store"))
+
+        XCTAssertEqual(ledger.purge(targets).freedBytes, 10)
+        XCTAssertFalse(exists(trashed))
     }
 
     func testFukurosOwnItemIsStillPurged() throws {
@@ -211,8 +466,9 @@ final class TrashLedgerIdentityTests: XCTestCase {
         try write(trashed)
         let ledger = ledger(home)
         record(ledger, trashed)
+        let targets = ledger.pruneAndLoad()
 
-        XCTAssertEqual(ledger.purge().freedBytes, 10)
+        XCTAssertEqual(ledger.purge(targets).freedBytes, 10)
         XCTAssertFalse(exists(trashed))
     }
 }

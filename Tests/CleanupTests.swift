@@ -242,7 +242,7 @@ final class TrashLedgerTests: XCTestCase {
         ])
 
         XCTAssertEqual(ledger.totalBytes, 10)
-        let result = ledger.purge()
+        let result = ledger.purge(ledger.pruneAndLoad())
 
         XCTAssertEqual(result.freedBytes, 10)
         XCTAssertFalse(FileManager.default.fileExists(atPath: mine.path))
@@ -435,6 +435,16 @@ final class PopoverViewModelCleanupTests: XCTestCase {
         XCTAssertTrue(vm.canPurgeLedger)
         vm.requestPurgeLedger()
         XCTAssertTrue(purgeRequested)
+
+        // Recorded while the confirmation is open: not part of what the user agreed to.
+        let later = trashDir.appendingPathComponent("later")
+        try write(10, to: later)
+        TrashLedger(fileURL: ledgerFile, trashDirectory: trashDir)
+            .record([TrashLedgerEntry(originalPath: "/later", trashPath: later.path, bytes: 10, date: Date())])
+        await vm.confirmPurgeLedger()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: trashed.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: later.path))
+        XCTAssertEqual(vm.ledgerBytes, 10)
     }
 
     func testCleanupPlansSelectionAndRescans() async throws {
