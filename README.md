@@ -1,182 +1,125 @@
 # Fukuro
 
-> **Fukuro** is a lightweight, native macOS (14+) menu bar utility that watches your disk space and AI / developer tool caches so you notice bloat before your drive fills up. Built with Swift and zero external dependencies, it prioritizes cautious cleanup—never deleting anything without your confirmation (or, if you opt in to auto-clean, only moving safe caches to the Trash), categorizing targets into three safety tiers, and keeping all data strictly local with zero telemetry.
+**English** | [日本語](README.ja.md)
 
-macOS メニューバーに常駐し、**AI 時代のディスクの隙間を守る**ディスク容量チェッカー＆キャッシュ整理ツールです。
-Claude Code・Codex・Cursor・Ollama・Hugging Face・npm・Homebrew などのキャッシュを監視し、溜まり過ぎる前に知らせ、安全に確認しながら整理できます。
+Fukuro is a lightweight, native menu bar app for macOS 14+ that watches your disk space and the caches of AI and developer tools — Claude Code, Codex, Cursor, Ollama, Hugging Face, npm, Homebrew and more. It tells you before they fill your drive, and helps you clean them up carefully.
 
-- **対応環境**: macOS 14.0（Sonoma）以降（macOS 専用）
-- **外部依存**: ゼロ（Swift / AppKit / SwiftUI のみ・本体 1 プロセス）
-- **テレメトリ**: なし（履歴・ログはすべてローカル保存）
+> **Note:** the app's interface is currently **Japanese only**.
 
----
+- **Platform**: macOS 14.0 (Sonoma) or later
+- **Dependencies**: none (Swift / AppKit / SwiftUI, a single process)
+- **Telemetry**: none. History and logs stay on your Mac.
 
-## スクリーンショット
+## Screenshots
 
-| AI キャッシュ一覧 | おすすめ | 整理の確認 |
+| AI cache list | Suggestions | Cleanup confirmation |
 |---|---|---|
-| ![AI キャッシュ一覧](docs/screenshots/popover.png) | ![おすすめカード](docs/screenshots/suggestions.png) | ![確認シート](docs/screenshots/confirm-sheet.png) |
+| ![AI cache list](docs/screenshots/popover.png) | ![Suggestion cards](docs/screenshots/suggestions.png) | ![Confirmation sheet](docs/screenshots/confirm-sheet.png) |
 
-※ 画面はすべて架空のサンプルデータです。
+All data shown is fictitious sample data.
 
----
+## Features
 
-## 主な機能
+### Find and clean AI and developer tool caches (46 built-in rules)
 
-### 1. AI・開発ツールキャッシュの検出と整理（組み込み 46 ルール）
+- **Suggestion cards** group orphaned work data, abandoned git worktrees, old revisions and stale dependency folders, largest first (up to four).
+- **Partial cleanup by age**: clean only conversation sessions and history older than 30, 90 or 180 days. Files modified after the scan are excluded.
+- **Re-checked right before cleaning**: if the reason an item was listed no longer holds, it is left alone and the reason is shown.
+- **Targeted detection**:
+  - **Ollama**: measures only the space a model does not share, and removes models only with `ollama rm`. Unreferenced blobs are offered only while Ollama is not running.
+  - **Hugging Face**: old revisions that no ref points to.
+  - **Claude Code / Codex / Cursor / VS Code / Windsurf**: data whose project folder no longer exists. It can contain conversation history, so it is never selected by default or auto-cleaned. Claude Code's `memory/` is never touched.
+  - **Abandoned git worktrees**: only idle linked worktrees on a branch with no uncommitted changes, removed with `git worktree remove` (no `--force`). Git-ignored files such as `.env` are deleted with the folder, and the confirmation says so.
+  - **Project dependency folders** (`node_modules`, `.venv`, `target`, `.next`, `.build`, `Pods`, …): only inside project folders you approved, only when idle and re-creatable from a lockfile or manifest. Folders tracked by git cannot be cleaned.
+- **Unclassified caches and duplicate models**: finds other caches of 500 MB or more (once a day), and identical model files across Ollama, Hugging Face, LM Studio and MLX (shown in Finder only).
+- Commands whose savings cannot be known in advance (such as `pnpm store prune`) show the total size and are not counted as safely reclaimable.
 
-「AI キャッシュ」タブでは、AI ツール・ローカルモデル・パッケージマネージャ・コンテナなどのキャッシュを横断的に検出します。
+### Growth monitoring and alerts
 
-- **おすすめカード**: 孤立した作業データ、放置された git worktree、古いリビジョン、放置された依存フォルダなどを理由ごとにまとめ、解放量の大きい順に最大 4 枚表示します。
-- **古いものだけの部分整理**: 確認シートで対象期間（すべて / 30 日以上前 / 90 日以上前 / 180 日以上前）を選び、古い会話セッションや履歴だけを整理できます。実行直前に各ファイルの最終更新日時を再検証し、スキャン後に更新されたファイルは自動で除外します。
-- **実行直前の再判定**: 一覧が古くなっていても、整理する理由（元のプロジェクトがない、どのモデルからも参照されていない、未コミット変更がない等）を実行直前に調べ直し、当てはまらなくなった項目は整理せずに理由を表示します。
-- **無駄な部分だけのピンポイント検出**:
-  - **Ollama**: モデル単位で共有していない容量だけを計測し、`ollama rm` でのみ削除します（ゴミ箱フォールバックなし）。どのモデルからも参照されていない未使用 blob は、Ollama 非起動時のみ安全候補として検出します。
-  - **Hugging Face**: どの ref からも参照されていない古いリビジョンを検出します。
-  - **Claude Code / Codex / Cursor / VS Code / Windsurf**: 元のプロジェクトフォルダが削除済みの孤立データを検出します。会話履歴を含むため「履歴が消える」扱いで、初期選択にも自動クリーンにも含めません。Claude Code の `memory/` はいかなる経路でも対象外です。
-  - **放置された git worktree**: 一定期間更新がなく、ブランチ上で未コミット変更がない linked worktree のみを `git worktree remove`（`--force` なし）で整理します。未コミット変更がある場合は理由を表示し整理しません。整理するとフォルダごと削除されるため、`.env` など git が無視しているファイルも消えます（確認画面に表示します）。
-  - **プロジェクトの依存フォルダ**: 設定で承認したプロジェクトフォルダ内のみを対象に、更新が止まり lockfile / マニフェストから再作成できるフォルダ（`node_modules` / `.venv` / `target` / `.next` / `.build` / `Pods` 等）を検出します。git 追跡中のフォルダは「要確認」とし整理ボタンを出しません。
-- **未分類キャッシュ & 重複モデル**: 既存ルール外の大きなキャッシュ（500 MB 以上）の検出や、Ollama / Hugging Face / LM Studio / MLX をまたぐ同一モデルファイルの検出（Finder 表示のみ）に対応しています。未分類キャッシュの探索は時間がかかるため 1 日 1 回にし、結果を保存して使い回します。
-- **一部だけが消える項目**: `pnpm store prune` や `simctl delete unavailable` のように減る量が事前に分からないものは「全体」サイズと表示し、「安全に整理できる量」には数えません。
+- Background checks of AI caches only: off, daily (default) or weekly.
+- Shows the change over the last 7 days.
+- Alerts, with hysteresis and at most one repeat every 7 days until cleared:
+  - Low disk space: under 20 GB or 10% free
+  - AI cache growth: +5 GB or more in 7 days
+  - Safely reclaimable: 10 GB or more
+- Notifications are **off by default**. Alerts also appear in the popover.
 
-### 2. 増えすぎの見張りと通知
+### Auto-clean (off by default)
 
-- **定期チェック（バックグラウンド）**: `NSBackgroundActivityScheduler`（utility 優先度）を使い、AI キャッシュのみを定期計測します（設定で「オフ / 毎日 / 毎週」、既定は「毎日」）。起動直後に即スキャンせず、バックグラウンドではプロジェクトフォルダにも触れません。
-- **増加の追跡**: スキャン完了ごとにスナップショットを直近 90 日・最大 200 件（6 時間以内の再スキャンは上書き）記録し、AI キャッシュタブ上部に 7 日前からの増減を表示します（6〜8 日前の記録がない場合は表示しません）。プロジェクトフォルダの依存フォルダは、定期チェックと条件をそろえるため増減に含めません。
-- **ヒステリシス付き警告と通知**:
-  - **空き容量不足**: 空き < 20 GB または空き率 < 10% で発火（空き > 25 GB かつ空き率 > 12% で解除）
-  - **AI キャッシュ急増**: 7 日前比 +5 GB 以上で発火（+2 GB 未満で解除）
-  - **安全に整理できる量**: 安全ティア合計 10 GB 以上で発火（5 GB 未満で解除）
-  - 同種アラートの再通知は解除されるまで **7 日間抑制**（再起動しても維持）。一度解除してから再発火した場合はすぐ通知します。
-  - 通知は**既定オフ**（設定でオンにしたときだけ macOS の通知許可を要求）。通知オフでもポップオーバーに警告を表示し、空き容量不足のときはメニューバーのフクロウがオレンジになります。
+- Runs only if you turn it on and pick individual rules from the **safe** tier.
+- **Only moves items to the Trash.** No official commands, no permanent deletion. Space is freed when you empty the Trash.
+- Waits until at least 100 MB is eligible, and skips tools that are running.
 
-### 3. 自動クリーン（既定オフ・完全オプトイン）
+### Home folder sizes
 
-- 設定で明示的にオンにし、対象にする「安全」ティアのルールを個別に選んだ場合のみ実行します（定期チェック時、または設定画面の「今すぐ実行」）。
-- **ゴミ箱へ移動するだけです**: 公式コマンドは使わず、完全削除もしません。ゴミ箱へ移動できないルール（pnpm など）は対象外です。空き容量はゴミ箱を空にするまで増えません。
-- **実行下限 100 MB**: 対象ルールの合計が 100 MB 未満の場合は実行を保留します。
-- 実行中のツールはスキップします。
-- 実行履歴は日時付きで保存され、同じ項目の繰り返しは設定画面で過去 7 日分を集約表示します。
+The Storage tab scans your home folder on demand, lists large folders and files, and can reveal them in Finder or move them to the Trash.
 
-### 4. ホームディレクトリの容量チェック
+## Safety design
 
-「ストレージ」タブでは、ホームディレクトリ配下の手動スキャンにより大きいフォルダ・ファイルを確認し、Finder 表示やゴミ箱移動ができます。
+1. **Nothing is deleted without your consent.** Manual cleanup always goes through a confirmation sheet. Auto-clean is opt-in and limited as described above.
+2. **Three safety tiers**:
+   - **Safe**: caches and logs that are regenerated automatically. Only this tier is preselected (except for running tools).
+   - **Needs re-download**: models, virtual machines, dependency folders. Not preselected.
+   - **Loses history**: conversation history and workspace state. Not preselected, even if the project is gone.
+3. **Path guard**: right before deleting, each target must be under an allowed root, must not escape through a symlink, and must not be a protected root itself.
+4. **Official commands are manual only.** When a tool provides a cleanup command, confirmed manual cleanup prefers it. What a command deletes does not go to the Trash and cannot be restored; the sheet says so. Outside the safe tier, a failed command never falls back to the Trash.
+5. **Trash ledger**: Fukuro records what it moved to the Trash. Permanent deletion is off by default, and even when enabled it removes only items that still match the record. A different item with the same name, an item you put back and trashed again, or a folder whose contents changed is kept, as is anything whose date or contents cannot be read. Changes are detected from names, sizes, dates and similar metadata (Finder's `.DS_Store` is ignored). Just before deleting, the item is renamed and checked; if Fukuro is interrupted, it may remain in the Trash under a name starting with `Fukuro-`. Changes made during the check, such as writes through an already open file, may go undetected.
+6. **Staged batch moves**: partial cleanups write a restore manifest, gather files in a staging folder and move it to the Trash in one step, so Finder's "Put Back" is not available. A failure rolls back; after a forced quit, the next launch asks whether to trash the files or restore them.
+7. **Claude Code `memory/` is always protected**, along with the folders that contain it, even against user rules.
+8. **Local only**: no Accessibility permission, no key monitoring, no network communication, no telemetry.
 
----
+## Footprint
 
-## 安全設計
+Measured on Apple Silicon with a Release build. Results vary with how much data your Mac holds.
 
-Fukuro は「消し方の慎重さ」を最優先に設計しています。
+| Item | Measured |
+|---|---|
+| App size | 4.1 MB |
+| Memory after launch | 15 MB |
+| Memory after an AI cache scan | 21 MB (peak 42 MB) |
+| Memory idle, after closing the popover | 40 MB (peak 47 MB) |
+| Scan time | 2.1 s (13.5 s including the daily unclassified-cache search) |
 
-1. **無断では削除しない**: 手動整理は必ず確認シートでの明示操作を経ます。自動クリーンは既定オフ・安全ティア限定・ルール個別選択・下限 100 MB の範囲内で、ゴミ箱へ移動するだけです。
-2. **3 段階の安全性ティア**:
-   - **安全**: 自動で再生成されるキャッシュ・ログ。確認シートで最初から選択されるのはこのティアだけです（実行中のツールは除く）。
-   - **再取得が必要**: モデル・仮想マシン・依存フォルダなど。初期未選択。
-   - **履歴が消える**: 会話履歴・ワークスペース状態など。初期未選択。会話を含むデータは、元のプロジェクトが削除済みでもこのティアです。
-3. **パス検証ガード（`AICacheSafetyGuard`）**: 削除対象は許可ルート配下かつシンボリックリンクによる脱出がないこと、保護ルート自体でないことを実行直前に検証します。
-4. **公式コマンドは手動整理だけ**: 公式コマンドがあるキャッシュは、確認シートを経た手動整理ではコマンドを優先します。コマンドで消したものはゴミ箱に入らず戻せないため、確認シートに明記します。安全ティア以外はコマンド失敗時にゴミ箱へフォールバックしません。
-5. **ゴミ箱台帳（`TrashLedger`）**: Fukuro がゴミ箱へ入れた項目を、ファイル番号・作成日時・ゴミ箱への追加日時・中身の構成つきで記録します。設定で「完全削除を許可」（既定オフ）をオンにしても、記録と一致する項目だけを削除します。同じ名前の別の項目や、一度戻してから自分で捨て直した項目、後から中身が変わったフォルダは削除しません。日時や中身を確認できない項目もゴミ箱に残します。中身の変化はファイルの名前・サイズ・日時などで判定し、Finder が作る `.DS_Store` は無視します。完全削除の直前に項目の名前を変えて切り離し、中身を照合してから削除します。途中で終了した場合などは、`Fukuro-` で始まる名前でゴミ箱に残ることがあります。すでに開いているファイルへの書き込みなど、照合と同時に行われた変更は検出できないことがあります。
-6. **ステージングによる安全なバッチ移動**: ファイル単位の部分整理では、復元用マニフェストを書いてからステージング領域へ移し、まとめてゴミ箱へ送ります（バッチ移動のため Finder の「戻す」は使えません）。途中で失敗したらその場で元に戻して画面に表示し、強制終了した場合は次回起動時に「ゴミ箱へ送る／元の場所へ戻す」を選べます。
-7. **Claude Code `memory/` の常時保護**: `memory/` 配下と、それを含むフォルダ（`~/.claude`、`projects`、各プロジェクトフォルダ）は、ユーザールールで指定しても削除対象になりません。ストレージタブでも `~/.claude` は保護します。
-8. **最小権限・ローカル完結**: アクセシビリティ許可やキー監視は不要。外部通信・テレメトリは一切ありません。
+Reproduce with `make measure`.
 
----
+## Build from source
 
-## 軽量・ミニマルの予算と実測値
-
-| 項目 | 目標・原則 | 実測値（Apple Silicon / Release ビルド） |
-|---|---|---|
-| 外部依存 | ゼロ | **0**（Swift / AppKit / SwiftUI のみ） |
-| アプリ本体サイズ | 10 MB 未満 | **4.1 MB**（Universal 実行ファイル **2.8 MB**：`arm64` 1.36 MB / `x86_64` 1.40 MB） |
-| 常駐メモリ（起動直後） | 軽量を維持 | 物理フットプリント **15 MB**（ピーク 15 MB） |
-| 常駐メモリ（AI キャッシュスキャン直後） | 軽量を維持 | 物理フットプリント **21 MB**（ピーク 42 MB） |
-| 常駐メモリ（ポップオーバー表示後） | 軽量を維持 | 物理フットプリント **43 MB**（ピーク 44 MB） |
-| 常駐メモリ（アイドル時・ポップオーバー閉鎖後） | 50 MB 未満 | 物理フットプリント **40 MB**（ピーク 47 MB） |
-| スキャン時間（通常） | 数秒以内 | **2.1 秒**（実機データ環境） |
-| スキャン時間（未分類探索を含む・1 日 1 回） | バックグラウンドで実行 | **13.5 秒**（同上） |
-| バックグラウンド I/O | AI キャッシュのみ（最短 1 日 1 回）。ホーム全体スキャンは手動のみ | 達成 |
-
-※ 計測は `make measure`（`footprint -p` による 5 フェーズ計測）で再現できます。環境内のキャッシュ量・ファイル数によってスキャン時間やメモリ使用量は前後します。
+Requirements: macOS 14+, Xcode, and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
 
 ```bash
-make measure
+make build     # Release build
+make run       # install to /Applications/Fukuro.app and launch
+make install   # install only
+make test      # run the tests
 ```
 
----
+Launch at login requires the app to be in `/Applications`. To sign and notarize a build for distribution, see [scripts/sign_and_notarize.sh](scripts/sign_and_notarize.sh) and the [Japanese README](README.ja.md#gatekeeper--developer-id-署名公証について).
 
-## ソースからのビルド
+## Usage
 
-### 要件
+1. Click the owl icon in the menu bar.
+2. On the AI cache tab, review the suggestion cards or categories and clean up from the confirmation sheet.
+3. Adjust check frequency, notifications, auto-clean and project folders in Settings (gear icon).
+4. Add or override rules in `~/Library/Application Support/Fukuro/rules.json` (`schemaVersion: 1`, same format as [builtin.json](Resources/RulePacks/builtin.json); `"disabled": true` turns a built-in rule off). If the file is invalid, Fukuro warns you, pauses auto-clean and leaves the file unchanged.
 
-- macOS 14.0 以降
-- Xcode（`xcodebuild`）
-- [XcodeGen](https://github.com/yonaskolb/XcodeGen)（`brew install xcodegen`）
+## Uninstall
 
-### ビルド・起動・インストール
+1. Turn off "ログイン時に起動" (Launch at login) in Settings, then quit Fukuro.
+2. Check `~/Library/Application Support/Fukuro/staging/`. If it contains files, a cleanup was interrupted: launch Fukuro again and choose to trash or restore them before deleting anything.
+3. Move `/Applications/Fukuro.app` to the Trash.
+4. To remove settings and history too, delete `~/Library/Application Support/Fukuro/` and run `defaults delete io.github.2dachs.fukuro`. Back up your `rules.json` first if you want it. If you used the app under its old name, Sukima, also remove `~/Library/Application Support/Sukima/` (check its `staging/` too) and run `defaults delete com.local.sukima`.
 
-```bash
-# Xcode プロジェクト生成
-make gen
+Items Fukuro moved to the Trash stay there until you empty it.
 
-# Release ビルド
-make build
+## Pricing
 
-# /Applications/Fukuro.app へインストールして起動
-make run
+The features available today will stay free. Paid add-on features may be offered in the future.
 
-# /Applications/Fukuro.app へのインストールのみ
-make install
-```
+## Contributing and security
 
-ログイン時起動（`SMAppService`）を利用する場合は `/Applications/Fukuro.app` への配置が必要です。
+- Rule proposals and improvements: [CONTRIBUTING.md](CONTRIBUTING.md) (Japanese)
+- Problems that could lead to unintended deletion: please follow [SECURITY.md](SECURITY.md) (Japanese)
 
-### テスト
-
-```bash
-make test
-```
-
-### Gatekeeper / Developer ID 署名・公証について
-
-ローカルで `make build` したアプリをその場で起動する場合、Gatekeeper の警告は原則出ません。
-
-配布用ビルドを Developer ID で署名・Apple 公証し、配布用 ZIP（＋SHA-256）を作成する場合は [scripts/sign_and_notarize.sh](scripts/sign_and_notarize.sh) を使用します。
-
-```bash
-# 1. 初回のみ: notarytool 用の Keychain プロファイルを登録
-xcrun notarytool store-credentials "fukuro-notary" \
-  --apple-id "<APPLE_ID>" \
-  --team-id "<TEAM_ID>" \
-  --password "<APP_SPECIFIC_PASSWORD>"
-
-# 2. Release ビルド → Developer ID 署名 → 公証 → ステープル → dist/Fukuro-<version>.zip 生成
-DEVELOPER_ID_APP="Developer ID Application: <Your Name> (<TEAM_ID>)" \
-NOTARY_PROFILE="fukuro-notary" \
-  make notarize
-
-# 署名と検証のみ（Apple へ送信しないローカル確認）
-DEVELOPER_ID_APP="Developer ID Application: <Your Name> (<TEAM_ID>)" \
-  bash scripts/sign_and_notarize.sh --skip-notarize
-```
-
----
-
-## 使い方
-
-1. メニューバーのフクロウアイコンをクリックしてポップオーバーを開く
-2. 「AI キャッシュ」タブでおすすめカードやカテゴリごとのキャッシュを確認し、確認シートから安全に整理する
-3. 必要に応じて設定画面（歯車アイコン）から定期チェック間隔・通知・自動クリーン・プロジェクトフォルダを調整する
-4. ユーザー独自ルールの追加・上書きは `~/Library/Application Support/Fukuro/rules.json`（`schemaVersion: 1`、同梱の [builtin.json](Resources/RulePacks/builtin.json) と同形式）で行えます。旧 `~/Library/Application Support/Sukima/` からの既存データは初回起動時に自動でコピー引き継ぎされます。`"disabled": true` で組み込みルールの無効化も可能です。書式に誤りがあるとポップオーバーに警告を出し、直すまで自動クリーンを止めます（ファイルは書き換えません）
-
----
-
-## コントリビューション・セキュリティ報告
-
-- **ルール追加・改善の提案**: [CONTRIBUTING.md](CONTRIBUTING.md) をご覧ください。新しいルールには「パス」「ティアの根拠」「確認日（`verified`）」が必要です。
-- **誤削除につながる問題の報告**: [SECURITY.md](SECURITY.md) に沿ってご連絡ください。
-
----
-
-## ライセンス
+## License
 
 [MIT License](LICENSE)
