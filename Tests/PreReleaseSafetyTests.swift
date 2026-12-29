@@ -388,6 +388,33 @@ final class TrashLedgerIdentityTests: XCTestCase {
         XCTAssertEqual(newer.totalBytes, 7)
     }
 
+    func testItemSwappedWhileAnEarlierOneIsRecordedIsNotPurged() throws {
+        final class Reads: @unchecked Sendable { var first = 0 }
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let first = home.appendingPathComponent(".Trash/first")
+        let second = home.appendingPathComponent(".Trash/second")
+        let restored = home.appendingPathComponent("second")
+        try write(first.appendingPathComponent("a"))
+        try write(second.appendingPathComponent("b"))
+
+        let reads = Reads()
+        let recording = hookedLedger(home) { path in
+            guard path == first.path else { return }
+            reads.first += 1
+            guard reads.first == 2 else { return } // the contents of the first item were just read
+            try? FileManager.default.moveItem(at: second, to: restored)
+            try? FileManager.default.moveItem(at: restored, to: second)
+        }
+        recording.record([first, second].map {
+            TrashLedgerEntry(originalPath: "/x", trashPath: $0.path, bytes: 10, date: Date())
+        })
+
+        XCTAssertEqual(purgeAll(ledger(home)).freedBytes, 10)
+        XCTAssertFalse(exists(first))
+        XCTAssertTrue(exists(second))
+    }
+
     func testUnreadableLedgerIsNotOverwritten() throws {
         let home = try makeHome()
         let file = home.appendingPathComponent("ledger.json")

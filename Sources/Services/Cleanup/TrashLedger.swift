@@ -170,7 +170,9 @@ final class TrashLedger: @unchecked Sendable {
     func record(_ entries: [TrashLedgerEntry]) {
         guard !entries.isEmpty else { return }
         // Before taking the lock: reading a large folder takes a while and the UI reads the ledger.
-        let stampedEntries = entries.map(stamped)
+        // All identities first, so an item swapped while an earlier one is read is noticed.
+        let identities = entries.map { readIdentity($0.trashPath) }
+        let stampedEntries = zip(entries, identities).map(stamped)
         lock.lock(); defer { lock.unlock() }
         guard var current = load() else { return }
         // Another item may have taken the path meanwhile, with a record of its own.
@@ -184,8 +186,8 @@ final class TrashLedger: @unchecked Sendable {
         save(current)
     }
 
-    private func stamped(_ entry: TrashLedgerEntry) -> TrashLedgerEntry {
-        guard let identity = readIdentity(entry.trashPath) else { return entry }
+    private func stamped(_ entry: TrashLedgerEntry, identity: TrashItemIdentity?) -> TrashLedgerEntry {
+        guard let identity else { return entry }
         var copy = entry
         copy.fileNumber = identity.fileNumber
         copy.createdAt = identity.createdAt
