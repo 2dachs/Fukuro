@@ -59,6 +59,53 @@ private final class Recorder: CleanupExecuting, @unchecked Sendable {
 
 private let gb = AlertThresholds.gigabyte
 
+// MARK: - A. Auto-clean and running tools
+
+final class AutoCleanRunningToolTests: XCTestCase {
+    private func autoClean(_ candidates: [CleanupCandidate], running: RunningSnapshot = .empty) async throws -> [String] {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let recorder = Recorder()
+        let engine = AutoCleanupEngine(
+            executor: recorder, logStore: AutoCleanupLogStore(fileURL: home.appendingPathComponent("a.json")), minimumTotalBytes: 0
+        )
+        _ = await engine.run(candidates: candidates, enabledRuleIDs: Set(candidates.map(\.ruleID)), running: running)
+        return recorder.ruleIDs
+    }
+
+    func testItemsWhoseToolCannotBeCheckedAreNeverAutoCleaned() async throws {
+        let ran = try await autoClean([
+            candidate("unknown", bytes: gb),
+            candidate("empty", bytes: gb, host: ToolProcessMatcher()),
+            candidate("known", bytes: gb, host: ToolProcessMatcher(names: ["tool"])),
+        ])
+        XCTAssertEqual(ran, ["known"])
+    }
+
+    func testEveryBuiltinRuleOfferedForAutoCleanIsSkippedWhileItsToolRuns() async throws {
+        let offered = try builtinRules().filter(\.supportsAutoClean)
+        XCTAssertTrue(Set(offered.map(\.id)).isSuperset(of: ["t3code.cache", "antigravity.cache", "claude-code.cache", "xcode.derived"]))
+        for rule in offered {
+            let matcher = try XCTUnwrap(rule.matcher, rule.id)
+            let item = candidate(rule.id, bytes: gb, host: matcher)
+            for name in matcher.names {
+                let ran = try await autoClean([item], running: RunningSnapshot(bundleIDs: [], processNames: [name]))
+                XCTAssertTrue(ran.isEmpty, "\(rule.id) \(name)")
+            }
+            for bundleID in matcher.bundleIDs {
+                let ran = try await autoClean([item], running: RunningSnapshot(bundleIDs: [bundleID], processNames: []))
+                XCTAssertTrue(ran.isEmpty, "\(rule.id) \(bundleID)")
+            }
+        }
+    }
+
+    func testRulesWithoutProcessInformationAreNotOffered() throws {
+        for rule in try builtinRules() where rule.matcher == nil {
+            XCTAssertFalse(rule.supportsAutoClean, rule.id)
+        }
+    }
+}
+
 // MARK: - D. Homebrew
 
 final class HomebrewRuleTests: XCTestCase {

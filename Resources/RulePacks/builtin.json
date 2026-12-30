@@ -221,7 +221,15 @@
         }
       ],
       "verified": "2026-12",
-      "detail": "キャッシュ・アップデータ"
+      "detail": "キャッシュ・アップデータ",
+      "process": {
+        "names": [
+          "t3"
+        ],
+        "bundleIDs": [
+          "com.t3tools.t3code"
+        ]
+      }
     },
     {
       "id": "t3code.logs",
@@ -337,7 +345,15 @@
         }
       ],
       "verified": "2026-12",
-      "detail": "アプリのキャッシュとログ"
+      "detail": "アプリのキャッシュとログ",
+      "process": {
+        "names": [
+          "antigravity"
+        ],
+        "bundleIDs": [
+          "com.google.antigravity"
+        ]
+      }
     },
     {
       "id": "gemini.tmp",
@@ -700,6 +716,9 @@
       "verified": "2026-12",
       "detail": "ビルドの中間ファイル",
       "process": {
+        "names": [
+          "xcodebuild"
+        ],
         "bundleIDs": [
           "com.apple.dt.Xcode"
         ]

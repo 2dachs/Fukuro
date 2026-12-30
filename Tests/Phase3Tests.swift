@@ -1041,7 +1041,7 @@ final class AutoCleanupEngineTests: XCTestCase {
             reclaimableBytes: 5_000,
             lastUsed: nil,
             methods: [.trash],
-            hostProcess: nil
+            hostProcess: ToolProcessMatcher(names: ["codex"])
         )
 
         let logStore = AutoCleanupLogStore(fileURL: dir.appendingPathComponent("auto-log.json"))
@@ -1091,7 +1091,7 @@ final class AutoCleanupEngineTests: XCTestCase {
             reclaimableBytes: 24_000, // 24 KB (< 100 MB)
             lastUsed: nil,
             methods: [.trash],
-            hostProcess: nil
+            hostProcess: ToolProcessMatcher(names: ["t3"])
         )
 
         let logStore = AutoCleanupLogStore(fileURL: dir.appendingPathComponent("auto-log.json"))

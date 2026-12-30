@@ -48,7 +48,7 @@ All data shown is fictitious sample data.
 
 - Runs only if you turn it on and pick individual rules from the **safe** tier.
 - **Only moves items to the Trash.** No official commands, no permanent deletion. Space is freed when you empty the Trash.
-- Waits until at least 100 MB is eligible, and skips tools that are running.
+- Waits until at least 100 MB is eligible, and skips tools that are running. Rules whose tool Fukuro cannot check for running (npm, pip, Homebrew and other package managers, and user rules without `process`) are not offered for auto-clean.
 
 ### Home folder sizes
 

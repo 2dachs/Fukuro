@@ -100,15 +100,14 @@ struct SettingsView: View {
     // MARK: - Auto clean
 
     private var autoCleanTab: some View {
-        // Only rules that can go to the Trash run unattended.
-        let safeRules = rules.filter { $0.tier == .safe && $0.cleanupMethods().contains(.trash) }
+        let safeRules = rules.filter(\.supportsAutoClean)
         let selectedCount = preferences.autoCleanRuleIDs.intersection(safeRules.map(\.id)).count
         let grouped = groupRulesByTool(safeRules)
 
         return Form {
             Section("自動クリーン") {
                 Toggle("バックグラウンドで安全キャッシュを自動整理する", isOn: $preferences.autoCleanEnabled)
-                Text("オンにすると、定期チェック時に、下で選んだ「安全」ルールの合計が 100 MB 以上ならゴミ箱へ移動します。公式コマンドは使わず、完全削除もしません。実行中のツールはスキップします。空き容量はゴミ箱を空にするまで増えません。")
+                Text("オンにすると、定期チェック時に、下で選んだ「安全」ルールの合計が 100 MB 以上ならゴミ箱へ移動します。公式コマンドは使わず、完全削除もしません。実行中のツールはスキップし、実行中か確認できないツール（npm・Homebrew など）は対象にしません。空き容量はゴミ箱を空にするまで増えません。")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -132,7 +131,7 @@ struct SettingsView: View {
             }
 
             if preferences.autoCleanEnabled {
-                Section("対象ルール（安全ティアでゴミ箱へ移動できるもの · \(selectedCount) / \(safeRules.count) 件）") {
+                Section("対象ルール（安全ティアで実行中か確認できるもの · \(selectedCount) / \(safeRules.count) 件）") {
                     ForEach(grouped, id: \.tool) { group in
                         DisclosureGroup(
                             isExpanded: binding(for: group.tool, in: $expandedAutoCleanTools)

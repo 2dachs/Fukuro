@@ -761,8 +761,8 @@ final class CleanupDisclosureTests: XCTestCase {
         let home = try makeHome()
         defer { try? FileManager.default.removeItem(at: home) }
         let spec = CommandSpec(command: ["npm", "cache", "clean"], binaryCandidates: [])
-        let both = candidate("both", ruleID: "both", methods: [.command(spec), .trash])
-        let commandOnly = candidate("cmd", ruleID: "cmd", methods: [.command(spec)])
+        let both = candidate("both", ruleID: "both", methods: [.command(spec), .trash], host: ToolProcessMatcher(names: ["tool"]))
+        let commandOnly = candidate("cmd", ruleID: "cmd", methods: [.command(spec)], host: ToolProcessMatcher(names: ["tool"]))
 
         let executed = await autoClean([both, commandOnly], enabled: ["both", "cmd"], running: .empty, home: home)
 
@@ -851,7 +851,7 @@ final class BrokenUserRulesTests: XCTestCase {
         preferences.autoCleanEnabled = true
         preferences.autoCleanRuleIDs = ["r"]
         let recorder = Recorder()
-        let cached = candidate()
+        let cached = candidate(host: ToolProcessMatcher(names: ["tool"]))
         let viewModel = PopoverViewModel(
             preferences: preferences,
             ledger: ledger(home),
