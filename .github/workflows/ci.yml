@@ -24,6 +24,9 @@ jobs:
             brew install xcodegen
           fi
 
+      - name: Test release packaging
+        run: bash scripts/test_release_packaging.sh
+
       - name: Generate Xcode project
         run: make gen
 

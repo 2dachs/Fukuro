@@ -97,6 +97,15 @@ create_clean_zip() {
     verify_zip_no_appledouble "$dst_zip"
 }
 
+# Records the bare file name: the checksum is published, so it must not reveal local folders, and
+# `shasum -c` has to work next to a downloaded ZIP.
+write_checksum() {
+    local zip_path="$1"
+    local name
+    name="$(basename "$zip_path")"
+    (cd "$(dirname "$zip_path")" && shasum -a 256 "$name" > "$name.sha256" && shasum -c "$name.sha256")
+}
+
 echo "==> Checking app bundle before signing..."
 verify_no_pre_staple_coderesources "before signing"
 
@@ -139,7 +148,7 @@ spctl --assess --type execute --verbose "$APP_PATH"
 
 echo "==> Packaging final notarized release archive..."
 create_clean_zip "$APP_PATH" "$FINAL_ZIP"
-shasum -a 256 "$FINAL_ZIP" > "${FINAL_ZIP}.sha256"
+write_checksum "$FINAL_ZIP"
 
 echo "==> Release ready:"
 echo "    Archive : $FINAL_ZIP"
