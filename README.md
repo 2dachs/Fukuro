@@ -71,15 +71,16 @@ The Storage tab scans your home folder on demand, lists large folders and files,
 
 ## Footprint
 
-Measured on Apple Silicon with a Release build. Results vary with how much data your Mac holds.
+Measured with a Release build of 0.9.2 on an M1 Pro, macOS 26.7 (`make measure`, including a home folder scan of about 1.57 million items; the regular scan time is from two separate runs). Results vary with how much data your Mac holds.
 
 | Item | Measured |
 |---|---|
-| App size | 4.1 MB |
+| App size | 4.1 MB (universal) |
 | Memory after launch | 15 MB |
-| Memory after an AI cache scan | 21 MB (peak 42 MB) |
-| Memory idle, after closing the popover | 40 MB (peak 47 MB) |
-| Scan time | 2.1 s (13.5 s including the daily unclassified-cache search) |
+| Memory after an AI cache scan | 22 MB (peak 44 MB) |
+| Memory with the popover open | 45 MB (peak 46 MB) |
+| Memory idle, after closing the popover | 42 MB (peak 48 MB) |
+| AI cache scan time | 1.6–2.3 s (14.0 s including the daily unclassified-cache search) |
 
 Reproduce with `make measure`.
 
