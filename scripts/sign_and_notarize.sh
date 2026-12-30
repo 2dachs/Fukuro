@@ -66,6 +66,40 @@ mkdir -p "$DIST_DIR"
 SUBMIT_ZIP="$DIST_DIR/Fukuro-${VERSION}-submit.zip"
 FINAL_ZIP="$DIST_DIR/Fukuro-${VERSION}.zip"
 
+verify_no_pre_staple_coderesources() {
+    local stage="$1"
+    local root_code_resources="$APP_PATH/Contents/CodeResources"
+    if [[ -e "$root_code_resources" ]]; then
+        echo "Error: Unexpected '$root_code_resources' exists ($stage)." >&2
+        echo "       Contents/CodeResources must only be created by 'xcrun stapler staple'." >&2
+        echo "       Remove '$APP_PATH' and run a clean Release build before signing." >&2
+        exit 1
+    fi
+}
+
+verify_zip_no_appledouble() {
+    local zip_path="$1"
+    local entries bad_entries
+    entries="$(unzip -Z1 "$zip_path")"
+    bad_entries="$(printf '%s\n' "$entries" | grep -E '(^|/)\._|^__MACOSX/' || true)"
+    if [[ -n "$bad_entries" ]]; then
+        echo "Error: AppleDouble (._*) or __MACOSX entries found in '$zip_path':" >&2
+        echo "$bad_entries" >&2
+        exit 1
+    fi
+}
+
+create_clean_zip() {
+    local src_app="$1"
+    local dst_zip="$2"
+    rm -f "$dst_zip"
+    ditto -c -k --keepParent --norsrc --noextattr "$src_app" "$dst_zip"
+    verify_zip_no_appledouble "$dst_zip"
+}
+
+echo "==> Checking app bundle before signing..."
+verify_no_pre_staple_coderesources "before signing"
+
 echo "==> Signing $APP_PATH with Hardened Runtime..."
 codesign \
     --force \
@@ -77,18 +111,18 @@ codesign \
 
 echo "==> Verifying code signature..."
 codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+verify_no_pre_staple_coderesources "after signing, before stapling"
 
 if [[ "$SKIP_NOTARIZE" -eq 1 ]]; then
     echo "==> --skip-notarize specified; packaging signed archive without notarization..."
-    rm -f "$FINAL_ZIP"
-    ditto -c -k --keepParent "$APP_PATH" "$FINAL_ZIP"
+    create_clean_zip "$APP_PATH" "$FINAL_ZIP"
     echo "==> Done (signed only): $FINAL_ZIP"
     exit 0
 fi
 
 echo "==> Creating ZIP for notarization submission..."
-rm -f "$SUBMIT_ZIP" "$FINAL_ZIP"
-ditto -c -k --keepParent "$APP_PATH" "$SUBMIT_ZIP"
+rm -f "$FINAL_ZIP"
+create_clean_zip "$APP_PATH" "$SUBMIT_ZIP"
 
 echo "==> Submitting to Apple notary service (profile: $NOTARY_PROFILE)..."
 xcrun notarytool submit "$SUBMIT_ZIP" \
@@ -104,7 +138,7 @@ echo "==> Verifying Gatekeeper assessment..."
 spctl --assess --type execute --verbose "$APP_PATH"
 
 echo "==> Packaging final notarized release archive..."
-ditto -c -k --keepParent "$APP_PATH" "$FINAL_ZIP"
+create_clean_zip "$APP_PATH" "$FINAL_ZIP"
 shasum -a 256 "$FINAL_ZIP" > "${FINAL_ZIP}.sha256"
 
 echo "==> Release ready:"
