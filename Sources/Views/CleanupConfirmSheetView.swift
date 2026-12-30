@@ -50,7 +50,7 @@ struct CleanupConfirmSheetView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("AI・開発ツールのキャッシュを整理")
                     .font(.headline)
-                Text("公式コマンドがあるものはコマンドで、それ以外はゴミ箱へ移動します。初期状態で選択されるのは「安全」な項目（実行中のツールを除く）だけです。")
+                Text("各項目に表示した方法（ゴミ箱へ移動、または公式コマンド）で整理します。初期状態で選択されるのは「安全」な項目（実行中のツールを除く）だけです。")
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

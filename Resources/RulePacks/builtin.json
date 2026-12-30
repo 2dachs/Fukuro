@@ -637,25 +637,17 @@
       "tool": "Homebrew",
       "category": "devRuntime",
       "paths": [
-        "~/Library/Caches/Homebrew"
+        "~/Library/Caches/Homebrew/{downloads,Cask,api,api-source,bootsnap}"
       ],
       "tier": "safe",
       "granularity": "directory",
       "methods": [
         {
-          "command": [
-            "brew",
-            "cleanup",
-            "--prune=all"
-          ]
-        },
-        {
           "trash": true
         }
       ],
       "verified": "2026-12",
-      "detail": "ダウンロード済みファイル（整理すると古いバージョンの本体も削除）",
-      "consequence": "brew cleanup は、ダウンロード済みファイルに加えてインストール済みソフトの古いバージョンも削除します"
+      "detail": "ダウンロード済みファイルと一覧データ"
     },
     {
       "id": "playwright.browsers",

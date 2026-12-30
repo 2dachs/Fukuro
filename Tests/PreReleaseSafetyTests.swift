@@ -745,7 +745,6 @@ final class CleanupDisclosureTests: XCTestCase {
 
     func testDestructiveCommandsDescribeWhatTheyRemove() throws {
         let rules = Dictionary(uniqueKeysWithValues: try builtinRules().map { ($0.id, $0) })
-        XCTAssertTrue(rules["homebrew.cache"]?.consequence?.contains("古いバージョン") ?? false)
         for id in ["pnpm.store", "xcode.simulators", "conda.pkgs"] {
             XCTAssertEqual(rules[id]?.partial, true, id)
         }
