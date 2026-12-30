@@ -37,7 +37,7 @@ struct CleanupConfirmSheetView: View {
         self.onConfirm = onConfirm
         self.onCancel = onCancel
         _selectedIDs = State(initialValue: Self.initialSelection(items))
-        _ageFilter = State(initialValue: .days90)
+        _ageFilter = State(initialValue: CleanupPlanItem.initialAgeFilter)
     }
 
     /// However the sheet was opened, only 安全 items start checked.

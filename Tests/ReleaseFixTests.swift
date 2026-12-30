@@ -106,6 +106,185 @@ final class AutoCleanRunningToolTests: XCTestCase {
     }
 }
 
+// MARK: - B. The safe total equals what the sheet preselects
+
+@MainActor
+final class SafeTotalTests: XCTestCase {
+    private final class Running: @unchecked Sendable { var snapshot = RunningSnapshot.empty }
+
+    private func makeViewModel(_ candidates: [CleanupCandidate], home: URL, running: Running) throws -> PopoverViewModel {
+        PopoverViewModel(
+            preferences: FukuroPreferences(defaults: try makeTestDefaults()),
+            ledger: TrashLedger(fileURL: home.appendingPathComponent("l.json"), trashDirectory: home.appendingPathComponent(".Trash")),
+            runner: NoBinaryRunner(),
+            executor: Recorder(),
+            aiScanProvider: { _ in AsyncStream { c in candidates.forEach { c.yield($0) }; c.finish() } },
+            activeRuleIDsProvider: { _ in [] },
+            runningSnapshotProvider: { running.snapshot },
+            historyStore: SizeHistoryStore(fileURL: home.appendingPathComponent("h.json")),
+            autoCleanupLogStore: AutoCleanupLogStore(fileURL: home.appendingPathComponent("a.json")),
+            unknownCacheProvider: { _ in [] },
+            duplicateModelProvider: { [] },
+            userRulesProblemProvider: { nil }
+        )
+    }
+
+    func testTotalMatchesThePreselectionAndFollowsRunningTools() async throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let recent = CleanupUnit(urls: [URL(fileURLWithPath: "/tmp/new")], bytes: 3 * gb, lastModified: Date())
+        let old = CleanupUnit(urls: [URL(fileURLWithPath: "/tmp/old")], bytes: 2 * gb, lastModified: .distantPast)
+        let command = CleanupMethod.command(CommandSpec(command: ["missing"], binaryCandidates: []))
+        let running = Running()
+        running.snapshot = RunningSnapshot(bundleIDs: ["app.busy"], processNames: [])
+        let vm = try makeViewModel([
+            candidate("idle", bytes: 12 * gb),
+            candidate("busy", bytes: 7 * gb, host: ToolProcessMatcher(bundleIDs: ["app.busy"])),
+            candidate("aged", bytes: 5 * gb, units: [recent, old]),
+            candidate("no-binary", bytes: 4 * gb, methods: [command]),
+            candidate("history", bytes: 9 * gb, tier: .caution),
+        ], home: home, running: running)
+        var sheet: [CleanupPlanItem] = []
+        vm.onCleanupRequested = { sheet = $0 }
+
+        func assertSheetMatchesTotal(_ expected: Int64, line: UInt = #line) {
+            vm.requestCleanup(vm.candidates)
+            let selected = CleanupConfirmSheetView.initialSelection(sheet)
+            let bytes = sheet.filter { selected.contains($0.id) }
+                .reduce(Int64(0)) { $0 + $1.candidate.filteredBytes(for: CleanupPlanItem.initialAgeFilter) }
+            XCTAssertEqual(bytes, expected, line: line)
+            XCTAssertEqual(vm.safeReclaimableBytes, expected, line: line)
+            XCTAssertEqual(Set(vm.safeCandidates.map(\.id)), selected, line: line)
+            vm.cancelCleanup()
+        }
+
+        vm.startAIScan()
+        await vm.waitForAIScanAndDiscovery()
+        XCTAssertEqual(vm.safeReclaimableBytes, 14 * gb)
+        XCTAssertEqual(vm.runningSafeCount, 1)
+        XCTAssertEqual(vm.runningSafeBytes, 7 * gb)
+        XCTAssertTrue(vm.activeAlerts.contains { $0.message.contains(ByteFormat.string(from: 14 * gb)) })
+        assertSheetMatchesTotal(14 * gb)
+
+        // The tool quits while the list is on screen.
+        running.snapshot = .empty
+        assertSheetMatchesTotal(21 * gb)
+        XCTAssertEqual(vm.runningSafeCount, 0)
+        XCTAssertTrue(vm.activeAlerts.contains { $0.message.contains(ByteFormat.string(from: 21 * gb)) })
+    }
+
+    func testStartingAToolDoesNotResetTheReminderInterval() {
+        let evaluator = AlertEvaluator()
+        let now = Date()
+        func input(_ idle: Int64, running: Int64) -> AlertEvaluationInput {
+            AlertEvaluationInput(
+                availableDiskBytes: nil, totalDiskBytes: nil, growthDeltaBytes: nil,
+                safeReclaimableBytes: idle, runningSafeBytes: running
+            )
+        }
+        let first = evaluator.evaluate(input: input(12 * gb, running: 0), previousState: AlertMonitorState(), now: now)
+        XCTAssertEqual(first.alertsToNotify.count, 1)
+
+        let hidden = evaluator.evaluate(input: input(gb, running: 11 * gb), previousState: first.nextState, now: now.addingTimeInterval(86_400))
+        XCTAssertTrue(hidden.activeAlerts.isEmpty, "nothing worth cleaning right now")
+
+        let back = evaluator.evaluate(input: input(12 * gb, running: 0), previousState: hidden.nextState, now: now.addingTimeInterval(2 * 86_400))
+        XCTAssertEqual(back.activeAlerts.count, 1)
+        XCTAssertTrue(back.alertsToNotify.isEmpty, "still within 7 days of the first notification")
+
+        let cleaned = evaluator.evaluate(input: input(gb, running: gb), previousState: back.nextState, now: now)
+        XCTAssertFalse(cleaned.nextState[.safeReclaimable].isActive)
+    }
+}
+
+// MARK: - C. Changing the rules is not growth
+
+@MainActor
+final class RuleChangeGrowthTests: XCTestCase {
+    private let now = Date()
+
+    private func growth(
+        before: [CleanupCandidate], scannedBefore: Set<String>?, after: [CleanupCandidate], scannedAfter: Set<String>
+    ) throws -> GrowthSummary? {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let file = home.appendingPathComponent("h.json")
+        SizeHistoryStore(fileURL: file).record(
+            candidates: before, scannedRuleIDs: scannedBefore, availableDiskBytes: nil, now: now.addingTimeInterval(-7 * 86_400)
+        )
+        // Reloaded from disk, like after an update.
+        let store = SizeHistoryStore(fileURL: file)
+        store.record(candidates: after, scannedRuleIDs: scannedAfter, availableDiskBytes: nil, now: now)
+        return store.weeklyGrowth(now: now)
+    }
+
+    private func isAlerted(_ growth: GrowthSummary?) -> Bool {
+        !AlertEvaluator().evaluate(
+            input: AlertEvaluationInput(
+                availableDiskBytes: nil, totalDiskBytes: nil, growthDeltaBytes: growth?.deltaBytes, safeReclaimableBytes: 0
+            ),
+            previousState: AlertMonitorState()
+        ).activeAlerts.isEmpty
+    }
+
+    func testAddedOrReenabledRuleIsNotGrowth() throws {
+        let a = candidate("a", bytes: gb), added = candidate("added", bytes: 20 * gb)
+        for scannedBefore in [["a"], nil] as [Set<String>?] { // nil: recorded by an earlier version
+            let result = try growth(before: [a], scannedBefore: scannedBefore, after: [a, added], scannedAfter: ["a", "added"])
+            XCTAssertEqual(result?.deltaBytes, 0)
+            XCTAssertEqual(result?.topTools.count, 0)
+            XCTAssertFalse(isAlerted(result))
+        }
+    }
+
+    func testDisabledRuleIsNotShrinkage() throws {
+        let a = candidate("a", bytes: gb), off = candidate("off", bytes: 20 * gb)
+        let result = try growth(before: [a, off], scannedBefore: ["a", "off"], after: [a], scannedAfter: ["a"])
+        XCTAssertEqual(result?.deltaBytes, 0)
+    }
+
+    func testNothingComparableShowsNothing() throws {
+        XCTAssertNil(try growth(
+            before: [candidate("a", bytes: gb)], scannedBefore: ["a"], after: [candidate("b", bytes: 9 * gb)], scannedAfter: ["b"]
+        ))
+    }
+
+    func testCacheThatFirstAppearsUnderAnActiveRuleIsStillGrowth() throws {
+        let result = try growth(
+            before: [], scannedBefore: ["a"], after: [candidate("a", bytes: 6 * gb)], scannedAfter: ["a"]
+        )
+        XCTAssertEqual(result?.deltaBytes, 6 * gb)
+        XCTAssertTrue(isAlerted(result))
+    }
+
+    func testViewModelRecordsWhichRulesWereOn() async throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let preferences = FukuroPreferences(defaults: try makeTestDefaults())
+        preferences.disabledRuleIDs = ["off"]
+        let store = SizeHistoryStore(fileURL: home.appendingPathComponent("h.json"))
+        let vm = PopoverViewModel(
+            preferences: preferences,
+            ledger: TrashLedger(fileURL: home.appendingPathComponent("l.json"), trashDirectory: home),
+            aiScanProvider: { _ in AsyncStream { $0.finish() } },
+            activeRuleIDsProvider: { Set(["on", "off"]).subtracting($0) },
+            runningSnapshotProvider: { .empty },
+            historyStore: store,
+            autoCleanupLogStore: AutoCleanupLogStore(fileURL: home.appendingPathComponent("a.json")),
+            unknownCacheProvider: { _ in [] },
+            duplicateModelProvider: { [] },
+            userRulesProblemProvider: { nil }
+        )
+        vm.startAIScan()
+        await vm.waitForAIScanAndDiscovery()
+        XCTAssertEqual(store.allSnapshots.last?.scannedRuleIDs, ["on"])
+
+        preferences.disabledRuleIDs = []
+        await vm.runBackgroundCheck()
+        XCTAssertEqual(store.allSnapshots.last?.scannedRuleIDs, ["off", "on"])
+    }
+}
+
 // MARK: - D. Homebrew
 
 final class HomebrewRuleTests: XCTestCase {

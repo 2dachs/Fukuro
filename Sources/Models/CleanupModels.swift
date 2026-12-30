@@ -266,6 +266,14 @@ struct CleanupPlanItem: Identifiable, Sendable, Hashable {
         method != nil && candidate.isEligibleForSafeReclaim && !isHostRunning
     }
 
+    /// The age range the confirmation sheet opens with.
+    static let initialAgeFilter = AgeFilterBucket.days90
+
+    /// What this item contributes to the total of a freshly opened confirmation sheet.
+    var initiallySelectedBytes: Int64 {
+        isSelectedByDefault ? candidate.filteredBytes(for: Self.initialAgeFilter) : 0
+    }
+
     var warning: String? {
         if let unavailableReason { return unavailableReason }
         if isHostRunning { return "\(candidate.toolName) が実行中です。終了してから整理することをおすすめします" }

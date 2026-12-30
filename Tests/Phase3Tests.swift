@@ -44,7 +44,8 @@ final class SizeHistoryStoreTests: XCTestCase {
             totalAIBytes: 2_000_000_000,
             availableDiskBytes: 50_000_000_000,
             bytesByRule: ["ollama.models": 2_000_000_000],
-            toolByRule: ["ollama.models": "Ollama"]
+            toolByRule: ["ollama.models": "Ollama"],
+            scannedRuleIDs: ["npm.cache", "ollama.models"]
         ), now: sevenDaysAgo)
 
         store.record(SizeSnapshot(

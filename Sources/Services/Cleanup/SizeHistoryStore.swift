@@ -12,6 +12,9 @@ struct SizeSnapshot: Codable, Equatable, Sendable {
     /// Rule IDs excluded from growth tracking: guidance-only ones (e.g. Docker) and project-folder items.
     /// Stored so comparisons against older pre-upgrade snapshots can subtract those rule bytes cleanly.
     let excludedGuidanceRuleIDs: [String]?
+    /// Every rule that was switched on for this scan, including those that found nothing. Tells a
+    /// rule that measured zero from one that was not looked at. Nil in snapshots before 0.9.2.
+    let scannedRuleIDs: [String]?
 
     init(
         dayKey: String,
@@ -22,7 +25,8 @@ struct SizeSnapshot: Codable, Equatable, Sendable {
         safeReclaimableBytes: Int64? = nil,
         bytesByRule: [String: Int64],
         toolByRule: [String: String],
-        excludedGuidanceRuleIDs: [String]? = nil
+        excludedGuidanceRuleIDs: [String]? = nil,
+        scannedRuleIDs: [String]? = nil
     ) {
         self.dayKey = dayKey
         self.recordedAt = recordedAt
@@ -33,6 +37,12 @@ struct SizeSnapshot: Codable, Equatable, Sendable {
         self.bytesByRule = bytesByRule
         self.toolByRule = toolByRule
         self.excludedGuidanceRuleIDs = excludedGuidanceRuleIDs
+        self.scannedRuleIDs = scannedRuleIDs
+    }
+
+    /// Rules this snapshot has a size for, zero included.
+    var measuredRuleIDs: Set<String> {
+        Set(bytesByRule.keys).union(scannedRuleIDs ?? [])
     }
 }
 
@@ -121,6 +131,7 @@ final class SizeHistoryStore: @unchecked Sendable {
 
     func record(
         candidates: [CleanupCandidate],
+        scannedRuleIDs: Set<String>? = nil,
         availableDiskBytes: Int64?,
         totalDiskBytes: Int64? = nil,
         now: Date = Date()
@@ -154,7 +165,8 @@ final class SizeHistoryStore: @unchecked Sendable {
             safeReclaimableBytes: safeBytes,
             bytesByRule: bytesByRule,
             toolByRule: toolByRule,
-            excludedGuidanceRuleIDs: excludedGuidanceRuleIDs.isEmpty ? nil : excludedGuidanceRuleIDs.sorted()
+            excludedGuidanceRuleIDs: excludedGuidanceRuleIDs.isEmpty ? nil : excludedGuidanceRuleIDs.sorted(),
+            scannedRuleIDs: scannedRuleIDs?.sorted()
         )
         record(snapshot, now: now)
     }
@@ -184,7 +196,8 @@ final class SizeHistoryStore: @unchecked Sendable {
     /// Compares the latest snapshot against an existing snapshot recorded 6 to 8 days earlier
     /// (picking the one closest to 7 days ago). Returns `nil` when no snapshot exists in that
     /// window so shallow history or recording gaps never display a synthetic delta or fire
-    /// a false rapid-growth alert.
+    /// a false rapid-growth alert. Only rules measured in both snapshots are compared, so adding,
+    /// enabling or disabling a rule never looks like growth or shrinkage.
     func weeklyGrowth(now: Date = Date()) -> GrowthSummary? {
         let list = lock.withLock { document.snapshots }
         guard list.count >= 2, let latest = list.last else { return nil }
@@ -193,18 +206,19 @@ final class SizeHistoryStore: @unchecked Sendable {
         let excludedRuleIDs = Set(latest.excludedGuidanceRuleIDs ?? [])
             .union(baseline.excludedGuidanceRuleIDs ?? [])
             .union([CandidateRevalidator.devArtifactsRuleID])
-        let latestExcluded = excludedRuleIDs.reduce(Int64(0)) { $0 + (latest.bytesByRule[$1] ?? 0) }
-        let baselineExcluded = excludedRuleIDs.reduce(Int64(0)) { $0 + (baseline.bytesByRule[$1] ?? 0) }
+        let comparableRuleIDs = latest.measuredRuleIDs
+            .intersection(baseline.measuredRuleIDs)
+            .subtracting(excludedRuleIDs)
+        guard !comparableRuleIDs.isEmpty else { return nil }
 
-        let delta = (latest.totalAIBytes - latestExcluded) - (baseline.totalAIBytes - baselineExcluded)
+        let delta = comparableRuleIDs.reduce(Int64(0)) {
+            $0 + (latest.bytesByRule[$1] ?? 0) - (baseline.bytesByRule[$1] ?? 0)
+        }
         let elapsedDays = Int((latest.recordedAt.timeIntervalSince(baseline.recordedAt) / 86_400).rounded())
         let days = max(Self.baselineMinAgeDays, min(Self.baselineMaxAgeDays, elapsedDays))
 
         var toolDeltas: [String: Int64] = [:]
-        let allRuleIDs = Set(latest.bytesByRule.keys)
-            .union(baseline.bytesByRule.keys)
-            .subtracting(excludedRuleIDs)
-        for ruleID in allRuleIDs {
+        for ruleID in comparableRuleIDs {
             let diff = (latest.bytesByRule[ruleID] ?? 0) - (baseline.bytesByRule[ruleID] ?? 0)
             guard diff > 0 else { continue }
             let tool = latest.toolByRule[ruleID] ?? baseline.toolByRule[ruleID] ?? ruleID

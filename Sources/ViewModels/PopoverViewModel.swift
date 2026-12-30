@@ -39,6 +39,9 @@ final class PopoverViewModel: ObservableObject {
     @Published private(set) var aiTotalBytes: Int64 = 0
     @Published private(set) var safeCandidates: [CleanupCandidate] = []
     @Published private(set) var safeReclaimableBytes: Int64 = 0
+    /// Safe items left out of the two values above because their tool is running.
+    @Published private(set) var runningSafeCount = 0
+    @Published private(set) var runningSafeBytes: Int64 = 0
     @Published private(set) var filteredCandidates: [CleanupCandidate] = []
     @Published private(set) var suggestions: [Suggestion] = []
     @Published private(set) var suggestionsTotalBytes: Int64 = 0
@@ -85,6 +88,7 @@ final class PopoverViewModel: ObservableObject {
     private let planner: CleanupPlanner
     private let injectedExecutor: (any CleanupExecuting)?
     private let aiScanProvider: @Sendable (ScanOptions) -> AsyncStream<CleanupCandidate>
+    private let activeRuleIDsProvider: @Sendable (Set<String>) -> Set<String>
     private let runningSnapshotProvider: @MainActor () -> RunningSnapshot
     private let historyStore: SizeHistoryStore
     private let autoCleanupLogStore: AutoCleanupLogStore
@@ -104,6 +108,7 @@ final class PopoverViewModel: ObservableObject {
         runner: any ToolCommandRunning = ToolCommandRunner(),
         executor: (any CleanupExecuting)? = nil,
         aiScanProvider: (@Sendable (ScanOptions) -> AsyncStream<CleanupCandidate>)? = nil,
+        activeRuleIDsProvider: (@Sendable (_ disabled: Set<String>) -> Set<String>)? = nil,
         runningSnapshotProvider: @escaping @MainActor () -> RunningSnapshot = { RunningToolDetector.snapshot() },
         historyStore: SizeHistoryStore = .makeDefault(),
         autoCleanupLogStore: AutoCleanupLogStore = .makeDefault(),
@@ -132,6 +137,9 @@ final class PopoverViewModel: ObservableObject {
             return AICacheScanner(
                 home: home, rules: rules, projectRoots: options.projectRoots, staleDays: options.staleDays, running: options.running
             ).scan()
+        }
+        self.activeRuleIDsProvider = activeRuleIDsProvider ?? { disabled in
+            Set(RulePackLoader.loadDefault(home: home).map(\.id)).subtracting(disabled)
         }
         self.userRulesProblemProvider = userRulesProblemProvider
         let unknownStore = UnknownCacheStore.makeDefault()
@@ -211,9 +219,11 @@ final class PopoverViewModel: ObservableObject {
 
     private func rebuildDerivedAIState() {
         aiTotalBytes = candidates.reduce(0) { $0 + $1.reclaimableBytes }
-        let safe = candidates.filter(\.isEligibleForSafeReclaim)
-        safeCandidates = safe
-        safeReclaimableBytes = safe.reduce(0) { $0 + $1.reclaimableBytes }
+        let safe = safeSummary(of: candidates, running: runningSnapshot)
+        safeCandidates = safe.selectable
+        safeReclaimableBytes = safe.bytes
+        runningSafeCount = safe.runningCount
+        runningSafeBytes = safe.runningBytes
 
         let filtered = candidates.filter { aiCategoryFilter == nil || $0.category == aiCategoryFilter }
         switch aiSortOrder {
@@ -232,6 +242,35 @@ final class PopoverViewModel: ObservableObject {
         )
         suggestions = builtSuggestions
         suggestionsTotalBytes = builtSuggestions.reduce(0) { $0 + $1.totalBytes }
+    }
+
+    private struct SafeSummary {
+        var selectable: [CleanupCandidate] = []
+        var bytes: Int64 = 0
+        var runningCount = 0
+        var runningBytes: Int64 = 0
+    }
+
+    /// Built from the same plan as the confirmation sheet, so "安全に整理できる" always equals what
+    /// the sheet preselects.
+    private func safeSummary(of candidates: [CleanupCandidate], running: RunningSnapshot) -> SafeSummary {
+        var summary = SafeSummary()
+        for item in planner.plan(candidates.filter(\.isEligibleForSafeReclaim), running: running) {
+            if item.isHostRunning {
+                summary.runningCount += 1
+                summary.runningBytes += item.candidate.reclaimableBytes
+            } else if item.initiallySelectedBytes > 0 {
+                summary.selectable.append(item.candidate)
+                summary.bytes += item.initiallySelectedBytes
+            }
+        }
+        return summary
+    }
+
+    /// Tools start and quit while the list is on screen; keep the safe total and its alert current.
+    private func refreshRunningTools() {
+        runningSnapshot = runningSnapshotProvider()
+        if aiLastScanDate != nil { refreshAlerts() }
     }
 
     func isHostRunning(_ candidate: CleanupCandidate) -> Bool {
@@ -266,7 +305,10 @@ final class PopoverViewModel: ObservableObject {
 
         refreshLedger()
 
-        guard !hasStartedInitialScan else { return }
+        guard !hasStartedInitialScan else {
+            if !isAIInteractionLocked { refreshRunningTools() }
+            return
+        }
         hasStartedInitialScan = true
         // Home directory scan is intentionally manual-only to avoid heavy startup I/O.
         startAIScan()
@@ -337,6 +379,7 @@ final class PopoverViewModel: ObservableObject {
         // Keep previous candidates visible while rescanning and replace them once on completion.
         runningSnapshot = runningSnapshotProvider()
 
+        let scannedRuleIDs = activeRuleIDsProvider(preferences.disabledRuleIDs)
         let stream = aiScanProvider(ScanOptions(
             disabledRuleIDs: preferences.disabledRuleIDs,
             projectRoots: preferences.projectRootURLs,
@@ -353,7 +396,7 @@ final class PopoverViewModel: ObservableObject {
             candidates = found
             aiScanState = .finished
             aiLastScanDate = Date()
-            recordHistoryAndEvaluateAlerts(for: found, notify: false)
+            recordHistoryAndEvaluateAlerts(for: found, scannedRuleIDs: scannedRuleIDs, running: runningSnapshot, notify: false)
             startSecondaryDiscovery()
         }
     }
@@ -400,13 +443,16 @@ final class PopoverViewModel: ObservableObject {
             staleDays: preferences.staleDays,
             running: running
         )
+        let scannedRuleIDs = activeRuleIDsProvider(preferences.disabledRuleIDs)
         var found: [CleanupCandidate] = []
         for await candidate in aiScanProvider(options) {
             found.append(candidate)
         }
 
         historyStore.recordBackgroundScanDate()
-        recordHistoryAndEvaluateAlerts(for: found, notify: preferences.notificationsEnabled)
+        recordHistoryAndEvaluateAlerts(
+            for: found, scannedRuleIDs: scannedRuleIDs, running: running, notify: preferences.notificationsEnabled
+        )
 
         userRulesWarning = userRulesProblemProvider()
         // With an unreadable rules.json, rules the user disabled would run again, so hold off.
@@ -481,14 +527,19 @@ final class PopoverViewModel: ObservableObject {
         unknownCaches.removeAll { $0.id == item.id }
     }
 
-    func refreshAlerts(safeReclaimableBytes: Int64? = nil, notify: Bool = false) {
+    private func refreshAlerts(
+        for found: [CleanupCandidate]? = nil,
+        running: RunningSnapshot? = nil,
+        notify: Bool = false
+    ) {
         let evaluator = AlertEvaluator(thresholds: .fromDefaults())
-        let safeBytes = safeReclaimableBytes ?? self.safeReclaimableBytes
+        let safe = safeSummary(of: found ?? candidates, running: running ?? runningSnapshot)
         let input = AlertEvaluationInput(
             availableDiskBytes: volumeInfo?.availableCapacity,
             totalDiskBytes: volumeInfo?.totalCapacity,
             growthDeltaBytes: historyStore.sevenDayGrowthBytes(),
-            safeReclaimableBytes: safeBytes
+            safeReclaimableBytes: safe.bytes,
+            runningSafeBytes: safe.runningBytes
         )
         let output = evaluator.evaluate(
             input: input,
@@ -505,15 +556,20 @@ final class PopoverViewModel: ObservableObject {
         }
     }
 
-    private func recordHistoryAndEvaluateAlerts(for found: [CleanupCandidate], notify: Bool) {
+    private func recordHistoryAndEvaluateAlerts(
+        for found: [CleanupCandidate],
+        scannedRuleIDs: Set<String>,
+        running: RunningSnapshot,
+        notify: Bool
+    ) {
         historyStore.record(
             candidates: found,
+            scannedRuleIDs: scannedRuleIDs,
             availableDiskBytes: volumeInfo?.availableCapacity,
             totalDiskBytes: volumeInfo?.totalCapacity
         )
         growthSummary = historyStore.weeklyGrowth()
-        let safeBytes = found.filter(\.isEligibleForSafeReclaim).reduce(Int64(0)) { $0 + $1.reclaimableBytes }
-        refreshAlerts(safeReclaimableBytes: safeBytes, notify: notify)
+        refreshAlerts(for: found, running: running, notify: notify)
     }
 
     private func startSecondaryDiscovery() {
@@ -548,7 +604,7 @@ final class PopoverViewModel: ObservableObject {
         let actionable = selection.filter { !$0.isGuidanceOnly }
         guard !isAIInteractionLocked, !actionable.isEmpty else { return }
         clearDeleteFeedback()
-        runningSnapshot = runningSnapshotProvider()
+        refreshRunningTools()
         let items = planner.plan(actionable, running: runningSnapshot)
         isAwaitingCleanupConfirmation = true
         onCleanupRequested?(items)

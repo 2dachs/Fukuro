@@ -32,12 +32,13 @@ All data shown is fictitious sample data.
   - **Abandoned git worktrees**: only idle linked worktrees on a branch with no uncommitted changes, removed with `git worktree remove` (no `--force`). Git-ignored files such as `.env` are deleted with the folder, and the confirmation says so.
   - **Project dependency folders** (`node_modules`, `.venv`, `target`, `.next`, `.build`, `Pods`, …): only inside project folders you approved, only when idle and re-creatable from a lockfile or manifest. Folders tracked by git cannot be cleaned.
 - **Unclassified caches and duplicate models**: finds other caches of 500 MB or more (once a day), and identical model files across Ollama, Hugging Face, LM Studio and MLX (shown in Finder only).
+- **"Safely reclaimable" is what the confirmation sheet preselects.** Caches of tools that are running are left out and shown separately.
 - Commands whose savings cannot be known in advance (such as `pnpm store prune`) show the total size and are not counted as safely reclaimable.
 
 ### Growth monitoring and alerts
 
 - Background checks of AI caches only: off, daily (default) or weekly.
-- Shows the change over the last 7 days.
+- Shows the change over the last 7 days. Rules added, enabled or disabled in between are left out of the comparison.
 - Alerts, with hysteresis and at most one repeat every 7 days until cleared:
   - Low disk space: under 20 GB or 10% free
   - AI cache growth: +5 GB or more in 7 days
