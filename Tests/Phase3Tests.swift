@@ -314,9 +314,7 @@ final class SizeHistoryStoreTests: XCTestCase {
             ),
         ]
 
-        let suiteName = "fukuro-test-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeTestDefaults()
 
         // Seed a 2-day-old 0-byte snapshot (reproducing the shallow-history symptom).
         let historyStore = SizeHistoryStore(fileURL: dir.appendingPathComponent("history.json"))
@@ -543,9 +541,7 @@ final class SizeHistoryStoreTests: XCTestCase {
             ),
         ]
 
-        let suiteName = "fukuro-test-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeTestDefaults()
 
         let historyStore = SizeHistoryStore(fileURL: dir.appendingPathComponent("history.json"))
         let viewModel = PopoverViewModel(
@@ -767,9 +763,7 @@ final class SizeHistoryStoreTests: XCTestCase {
             ),
         ]
 
-        let suiteName = "fukuro-test-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeTestDefaults()
 
         let historyStore = SizeHistoryStore(fileURL: dir.appendingPathComponent("history.json"))
         let viewModel = PopoverViewModel(

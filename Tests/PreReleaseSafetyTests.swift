@@ -713,9 +713,7 @@ final class RevalidationTests: XCTestCase {
     func testViewModelRechecksBeforeCleaning() async throws {
         let home = try makeHome()
         defer { try? FileManager.default.removeItem(at: home) }
-        let suite = "fukuro-test-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try makeTestDefaults()
         let viewModel = PopoverViewModel(
             trashService: fakeTrash(home),
             preferences: FukuroPreferences(defaults: defaults),
@@ -849,9 +847,7 @@ final class BrokenUserRulesTests: XCTestCase {
     func testViewModelShowsTheWarningAndHoldsAutoClean() async throws {
         let home = try makeHome()
         defer { try? FileManager.default.removeItem(at: home) }
-        let suite = "fukuro-test-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try makeTestDefaults()
         let preferences = FukuroPreferences(defaults: defaults)
         preferences.autoCleanEnabled = true
         preferences.autoCleanRuleIDs = ["r"]

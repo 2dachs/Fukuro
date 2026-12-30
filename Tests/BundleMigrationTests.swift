@@ -3,36 +3,25 @@ import XCTest
 
 @MainActor
 final class BundleMigrationTests: XCTestCase {
-    private func makeIsolatedSuite(_ label: String) throws -> (suiteName: String, defaults: UserDefaults) {
-        let name = "io.github.2dachs.fukuro.test.\(label).\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-        defaults.removePersistentDomain(forName: name)
-        return (name, defaults)
-    }
-
     func testMigratesUnsetKeysFromLegacySuiteOnceWithoutOverwritingOrMutatingLegacy() throws {
-        let legacy = try makeIsolatedSuite("legacy")
-        let target = try makeIsolatedSuite("target")
-        defer {
-            legacy.defaults.removePersistentDomain(forName: legacy.suiteName)
-            target.defaults.removePersistentDomain(forName: target.suiteName)
-        }
+        let legacy = try makeTestDefaults()
+        let target = try makeTestDefaults()
 
         // Populate legacy `com.local.sukima` settings.
-        legacy.defaults.set(true, forKey: "allowPurgingSukimaTrash")
-        legacy.defaults.set(60, forKey: "staleDays")
-        legacy.defaults.set(["/Users/test/Projects"], forKey: "projectRoots")
-        legacy.defaults.set(["npm.cache"], forKey: "disabledRuleIDs")
-        legacy.defaults.set("weekly", forKey: "backgroundScanSchedule")
-        legacy.defaults.set(true, forKey: "notificationsEnabled")
-        legacy.defaults.set(true, forKey: "autoCleanEnabled")
-        legacy.defaults.set(["uv.cache", "pip.cache"], forKey: "autoCleanRuleIDs")
-        legacy.defaults.set(["/Users/test/.cache/ignored"], forKey: "ignoredUnknownCachePaths")
+        legacy.set(true, forKey: "allowPurgingSukimaTrash")
+        legacy.set(60, forKey: "staleDays")
+        legacy.set(["/Users/test/Projects"], forKey: "projectRoots")
+        legacy.set(["npm.cache"], forKey: "disabledRuleIDs")
+        legacy.set("weekly", forKey: "backgroundScanSchedule")
+        legacy.set(true, forKey: "notificationsEnabled")
+        legacy.set(true, forKey: "autoCleanEnabled")
+        legacy.set(["uv.cache", "pip.cache"], forKey: "autoCleanRuleIDs")
+        legacy.set(["/Users/test/.cache/ignored"], forKey: "ignoredUnknownCachePaths")
 
         // Pre-set one key in target to verify existing target values are preserved.
-        target.defaults.set(30, forKey: "staleDays")
+        target.set(30, forKey: "staleDays")
 
-        let prefs = FukuroPreferences(defaults: target.defaults, legacyDefaults: legacy.defaults)
+        let prefs = FukuroPreferences(defaults: target, legacyDefaults: legacy)
 
         XCTAssertTrue(prefs.allowPurgingFukuroTrash)
         XCTAssertEqual(prefs.staleDays, 30, "existing target value must not be overwritten")
@@ -45,14 +34,14 @@ final class BundleMigrationTests: XCTestCase {
         XCTAssertEqual(prefs.ignoredUnknownCachePaths, ["/Users/test/.cache/ignored"])
 
         // Legacy suite remains untouched for rollback safety.
-        XCTAssertEqual(legacy.defaults.integer(forKey: "staleDays"), 60)
+        XCTAssertEqual(legacy.integer(forKey: "staleDays"), 60)
 
         // Subsequent launch must NOT re-copy keys even if the user later changes/clears them.
         prefs.notificationsEnabled = false
-        legacy.defaults.set(true, forKey: "notificationsEnabled")
-        target.defaults.removeObject(forKey: "notificationsEnabled")
+        legacy.set(true, forKey: "notificationsEnabled")
+        target.removeObject(forKey: "notificationsEnabled")
 
-        let relaunched = FukuroPreferences(defaults: target.defaults, legacyDefaults: legacy.defaults)
+        let relaunched = FukuroPreferences(defaults: target, legacyDefaults: legacy)
         XCTAssertFalse(relaunched.notificationsEnabled, "migration must run strictly once")
     }
 
