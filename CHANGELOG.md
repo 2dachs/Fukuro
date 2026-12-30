@@ -2,7 +2,7 @@
 
 Notable changes to Fukuro are listed here.
 
-## Unreleased (planned as 0.9.0 Beta)
+## Unreleased (planned as 0.9.1 Beta)
 
 First public version.
 
