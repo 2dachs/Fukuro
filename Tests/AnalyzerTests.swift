@@ -489,10 +489,8 @@ final class SuggestionEngineTests: XCTestCase {
 
 @MainActor
 final class PreferencesAndScannerTests: XCTestCase {
-    func testPreferencesPersistAndDefault() {
-        let suite = "sukima-prefs-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+    func testPreferencesPersistAndDefault() throws {
+        let defaults = try makeTestDefaults()
 
         let prefs = FukuroPreferences(defaults: defaults)
         XCTAssertEqual(prefs.staleDays, 90)

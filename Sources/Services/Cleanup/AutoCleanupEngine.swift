@@ -176,6 +176,7 @@ struct AutoCleanupEngine: Sendable {
     /// Filters candidates to strictly opt-in, `.safe`-tier, non-running items and moves them to the
     /// Trash only when their combined size meets `minimumTotalBytes`. Official commands delete in
     /// place, so unattended runs never use them; those stay behind the manual confirmation sheet.
+    /// Items whose tool cannot be checked for running are skipped as well.
     func run(
         candidates: [CleanupCandidate],
         enabledRuleIDs: Set<String>,
@@ -185,12 +186,12 @@ struct AutoCleanupEngine: Sendable {
         guard !enabledRuleIDs.isEmpty else { return CleanupReport(results: []) }
 
         let eligible = candidates.filter {
-            $0.isEligibleForSafeReclaim && enabledRuleIDs.contains($0.ruleID)
+            $0.isEligibleForAutoClean && enabledRuleIDs.contains($0.ruleID)
         }
         guard !eligible.isEmpty else { return CleanupReport(results: []) }
 
         let planItems = eligible
-            .filter { $0.methods.contains(.trash) && !running.matches($0.hostProcess) }
+            .filter { !running.matches($0.hostProcess) }
             .map {
                 CleanupPlanItem(candidate: $0, method: .trash, fallback: nil, isHostRunning: false, unavailableReason: nil)
             }

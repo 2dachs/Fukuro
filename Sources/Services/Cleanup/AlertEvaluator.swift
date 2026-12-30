@@ -130,7 +130,10 @@ struct AlertEvaluationInput: Equatable, Sendable {
     let availableDiskBytes: Int64?
     let totalDiskBytes: Int64?
     let growthDeltaBytes: Int64?
+    /// What can be cleaned right now, i.e. without running tools.
     let safeReclaimableBytes: Int64
+    /// Safe bytes held back only because their tool is running.
+    var runningSafeBytes: Int64 = 0
 }
 
 struct AlertEvaluationOutput: Equatable, Sendable {
@@ -207,24 +210,30 @@ struct AlertEvaluator: Sendable {
         )
 
         // 3. Safe reclaimable cache size
-        evaluateKind(
-            .safeReclaimable,
-            previous: previousState[.safeReclaimable],
-            shouldTrigger: input.safeReclaimableBytes >= thresholds.safeReclaimableTriggerBytes,
-            shouldClear: input.safeReclaimableBytes < thresholds.safeReclaimableClearBytes,
-            makeAlert: {
-                MonitorAlert(
-                    kind: .safeReclaimable,
-                    title: "安全に整理できるキャッシュが溜まっています",
-                    message: "安全に整理できるキャッシュが \(ByteFormat.string(from: input.safeReclaimableBytes)) あります"
-                )
-            },
-            recordNotifications: recordNotifications,
-            now: now,
-            activeAlerts: &activeAlerts,
-            alertsToNotify: &alertsToNotify,
-            nextState: &nextState
-        )
+        let isOnlyHiddenByRunningTools = previousState[.safeReclaimable].isActive
+            && input.safeReclaimableBytes < thresholds.safeReclaimableClearBytes
+            && input.safeReclaimableBytes + input.runningSafeBytes >= thresholds.safeReclaimableClearBytes
+        // Starting a tool must not count as cleaning up, or quitting it would notify all over again.
+        if !isOnlyHiddenByRunningTools {
+            evaluateKind(
+                .safeReclaimable,
+                previous: previousState[.safeReclaimable],
+                shouldTrigger: input.safeReclaimableBytes >= thresholds.safeReclaimableTriggerBytes,
+                shouldClear: input.safeReclaimableBytes < thresholds.safeReclaimableClearBytes,
+                makeAlert: {
+                    MonitorAlert(
+                        kind: .safeReclaimable,
+                        title: "安全に整理できるキャッシュが溜まっています",
+                        message: "安全に整理できるキャッシュが \(ByteFormat.string(from: input.safeReclaimableBytes)) あります"
+                    )
+                },
+                recordNotifications: recordNotifications,
+                now: now,
+                activeAlerts: &activeAlerts,
+                alertsToNotify: &alertsToNotify,
+                nextState: &nextState
+            )
+        }
 
         return AlertEvaluationOutput(
             activeAlerts: activeAlerts,

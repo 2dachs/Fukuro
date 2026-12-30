@@ -32,12 +32,13 @@ All data shown is fictitious sample data.
   - **Abandoned git worktrees**: only idle linked worktrees on a branch with no uncommitted changes, removed with `git worktree remove` (no `--force`). Git-ignored files such as `.env` are deleted with the folder, and the confirmation says so.
   - **Project dependency folders** (`node_modules`, `.venv`, `target`, `.next`, `.build`, `Pods`, …): only inside project folders you approved, only when idle and re-creatable from a lockfile or manifest. Folders tracked by git cannot be cleaned.
 - **Unclassified caches and duplicate models**: finds other caches of 500 MB or more (once a day), and identical model files across Ollama, Hugging Face, LM Studio and MLX (shown in Finder only).
+- **"Safely reclaimable" is what the confirmation sheet preselects.** Caches of tools that are running are left out and shown separately.
 - Commands whose savings cannot be known in advance (such as `pnpm store prune`) show the total size and are not counted as safely reclaimable.
 
 ### Growth monitoring and alerts
 
 - Background checks of AI caches only: off, daily (default) or weekly.
-- Shows the change over the last 7 days.
+- Shows the change over the last 7 days. Rules added, enabled or disabled in between are left out of the comparison.
 - Alerts, with hysteresis and at most one repeat every 7 days until cleared:
   - Low disk space: under 20 GB or 10% free
   - AI cache growth: +5 GB or more in 7 days
@@ -48,7 +49,7 @@ All data shown is fictitious sample data.
 
 - Runs only if you turn it on and pick individual rules from the **safe** tier.
 - **Only moves items to the Trash.** No official commands, no permanent deletion. Space is freed when you empty the Trash.
-- Waits until at least 100 MB is eligible, and skips tools that are running.
+- Waits until at least 100 MB is eligible, and skips tools that are running. Rules whose tool Fukuro cannot check for running (npm, pip, Homebrew and other package managers, and user rules without `process`) are not offered for auto-clean.
 
 ### Home folder sizes
 
@@ -62,7 +63,7 @@ The Storage tab scans your home folder on demand, lists large folders and files,
    - **Needs re-download**: models, virtual machines, dependency folders. Not preselected.
    - **Loses history**: conversation history and workspace state. Not preselected, even if the project is gone.
 3. **Path guard**: right before deleting, each target must be under an allowed root, must not escape through a symlink, and must not be a protected root itself.
-4. **Official commands are manual only.** When a tool provides a cleanup command, confirmed manual cleanup prefers it. What a command deletes does not go to the Trash and cannot be restored; the sheet says so. Outside the safe tier, a failed command never falls back to the Trash.
+4. **Official commands are manual only.** For caches whose rule declares an official cleanup command (such as npm or uv), confirmed manual cleanup prefers it. Homebrew is an exception: `brew cleanup` also removes old versions of installed software, so Fukuro never runs it and only moves re-downloadable cache folders to the Trash. What a command deletes does not go to the Trash and cannot be restored; the sheet says so. Outside the safe tier, a failed command never falls back to the Trash.
 5. **Trash ledger**: Fukuro records what it moved to the Trash. Permanent deletion is off by default, and even when enabled it removes only items that still match the record. A different item with the same name, an item you put back and trashed again, or a folder whose contents changed is kept, as is anything whose date or contents cannot be read. Changes are detected from names, sizes, dates and similar metadata (Finder's `.DS_Store` is ignored). Just before deleting, the item is renamed and checked; if Fukuro is interrupted, it may remain in the Trash under a name starting with `Fukuro-`. Changes made during the check, such as writes through an already open file, may go undetected.
 6. **Staged batch moves**: partial cleanups write a restore manifest, gather files in a staging folder and move it to the Trash in one step, so Finder's "Put Back" is not available. A failure rolls back; after a forced quit, the next launch asks whether to trash the files or restore them.
 7. **Claude Code `memory/` is always protected**, along with the folders that contain it, even against user rules.

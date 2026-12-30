@@ -713,9 +713,7 @@ final class RevalidationTests: XCTestCase {
     func testViewModelRechecksBeforeCleaning() async throws {
         let home = try makeHome()
         defer { try? FileManager.default.removeItem(at: home) }
-        let suite = "fukuro-test-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try makeTestDefaults()
         let viewModel = PopoverViewModel(
             trashService: fakeTrash(home),
             preferences: FukuroPreferences(defaults: defaults),
@@ -747,7 +745,6 @@ final class CleanupDisclosureTests: XCTestCase {
 
     func testDestructiveCommandsDescribeWhatTheyRemove() throws {
         let rules = Dictionary(uniqueKeysWithValues: try builtinRules().map { ($0.id, $0) })
-        XCTAssertTrue(rules["homebrew.cache"]?.consequence?.contains("古いバージョン") ?? false)
         for id in ["pnpm.store", "xcode.simulators", "conda.pkgs"] {
             XCTAssertEqual(rules[id]?.partial, true, id)
         }
@@ -764,8 +761,8 @@ final class CleanupDisclosureTests: XCTestCase {
         let home = try makeHome()
         defer { try? FileManager.default.removeItem(at: home) }
         let spec = CommandSpec(command: ["npm", "cache", "clean"], binaryCandidates: [])
-        let both = candidate("both", ruleID: "both", methods: [.command(spec), .trash])
-        let commandOnly = candidate("cmd", ruleID: "cmd", methods: [.command(spec)])
+        let both = candidate("both", ruleID: "both", methods: [.command(spec), .trash], host: ToolProcessMatcher(names: ["tool"]))
+        let commandOnly = candidate("cmd", ruleID: "cmd", methods: [.command(spec)], host: ToolProcessMatcher(names: ["tool"]))
 
         let executed = await autoClean([both, commandOnly], enabled: ["both", "cmd"], running: .empty, home: home)
 
@@ -849,14 +846,12 @@ final class BrokenUserRulesTests: XCTestCase {
     func testViewModelShowsTheWarningAndHoldsAutoClean() async throws {
         let home = try makeHome()
         defer { try? FileManager.default.removeItem(at: home) }
-        let suite = "fukuro-test-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try makeTestDefaults()
         let preferences = FukuroPreferences(defaults: defaults)
         preferences.autoCleanEnabled = true
         preferences.autoCleanRuleIDs = ["r"]
         let recorder = Recorder()
-        let cached = candidate()
+        let cached = candidate(host: ToolProcessMatcher(names: ["tool"]))
         let viewModel = PopoverViewModel(
             preferences: preferences,
             ledger: ledger(home),

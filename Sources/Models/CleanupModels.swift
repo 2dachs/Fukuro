@@ -198,6 +198,12 @@ struct CleanupCandidate: Identifiable, Sendable, Hashable {
             && reason != .staleWorktree
     }
 
+    /// Unattended cleanup must be able to tell that the tool is not in use, so items without any
+    /// process information are left to manual cleanup. Only the Trash is ever used.
+    var isEligibleForAutoClean: Bool {
+        isEligibleForSafeReclaim && methods.contains(.trash) && hostProcess?.isEmpty == false
+    }
+
     func filteredUnits(for bucket: AgeFilterBucket, now: Date = Date()) -> [CleanupUnit] {
         guard !units.isEmpty else { return [] }
         guard let cutoff = bucket.cutoffDate(now: now) else { return units }
@@ -258,6 +264,14 @@ struct CleanupPlanItem: Identifiable, Sendable, Hashable {
 
     var isSelectedByDefault: Bool {
         method != nil && candidate.isEligibleForSafeReclaim && !isHostRunning
+    }
+
+    /// The age range the confirmation sheet opens with.
+    static let initialAgeFilter = AgeFilterBucket.days90
+
+    /// What this item contributes to the total of a freshly opened confirmation sheet.
+    var initiallySelectedBytes: Int64 {
+        isSelectedByDefault ? candidate.filteredBytes(for: Self.initialAgeFilter) : 0
     }
 
     var warning: String? {

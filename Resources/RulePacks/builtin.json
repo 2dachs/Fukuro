@@ -221,7 +221,15 @@
         }
       ],
       "verified": "2026-12",
-      "detail": "キャッシュ・アップデータ"
+      "detail": "キャッシュ・アップデータ",
+      "process": {
+        "names": [
+          "t3"
+        ],
+        "bundleIDs": [
+          "com.t3tools.t3code"
+        ]
+      }
     },
     {
       "id": "t3code.logs",
@@ -337,7 +345,15 @@
         }
       ],
       "verified": "2026-12",
-      "detail": "アプリのキャッシュとログ"
+      "detail": "アプリのキャッシュとログ",
+      "process": {
+        "names": [
+          "antigravity"
+        ],
+        "bundleIDs": [
+          "com.google.antigravity"
+        ]
+      }
     },
     {
       "id": "gemini.tmp",
@@ -637,25 +653,17 @@
       "tool": "Homebrew",
       "category": "devRuntime",
       "paths": [
-        "~/Library/Caches/Homebrew"
+        "~/Library/Caches/Homebrew/{downloads,Cask,api,api-source,bootsnap}"
       ],
       "tier": "safe",
       "granularity": "directory",
       "methods": [
         {
-          "command": [
-            "brew",
-            "cleanup",
-            "--prune=all"
-          ]
-        },
-        {
           "trash": true
         }
       ],
       "verified": "2026-12",
-      "detail": "ダウンロード済みファイル（整理すると古いバージョンの本体も削除）",
-      "consequence": "brew cleanup は、ダウンロード済みファイルに加えてインストール済みソフトの古いバージョンも削除します"
+      "detail": "ダウンロード済みファイルと一覧データ"
     },
     {
       "id": "playwright.browsers",
@@ -708,6 +716,9 @@
       "verified": "2026-12",
       "detail": "ビルドの中間ファイル",
       "process": {
+        "names": [
+          "xcodebuild"
+        ],
         "bundleIDs": [
           "com.apple.dt.Xcode"
         ]

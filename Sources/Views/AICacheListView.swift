@@ -128,6 +128,12 @@ struct AICacheListView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                if viewModel.runningSafeCount > 0 {
+                    Text("実行中のツールの \(viewModel.runningSafeCount) 件・\(ByteFormat.string(from: viewModel.runningSafeBytes)) は除いています")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
             }
             Spacer(minLength: 8)
             Button("安全な \(viewModel.safeCandidates.count) 件を整理…") {

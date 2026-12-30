@@ -409,9 +409,7 @@ final class PopoverViewModelCleanupTests: XCTestCase {
     func testPurgeIsOffByDefaultAndOnlyOfferedWhenAllowed() async throws {
         let root = try makeTempHome()
         defer { try? FileManager.default.removeItem(at: root) }
-        let suite = "sukima-tests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try makeTestDefaults()
 
         let ledgerFile = root.appendingPathComponent("l.json")
         let trashDir = root.appendingPathComponent(".Trash")
@@ -450,9 +448,7 @@ final class PopoverViewModelCleanupTests: XCTestCase {
     func testCleanupPlansSelectionAndRescans() async throws {
         let root = try makeTempHome()
         defer { try? FileManager.default.removeItem(at: root) }
-        let suite = "sukima-tests-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = try makeTestDefaults()
 
         let c = candidate(id: "a", tier: .safe, methods: [.trash], urls: [root.appendingPathComponent("gone")], bytes: 50)
         let vm = makeViewModel(defaults: defaults, root: root, candidates: [c])

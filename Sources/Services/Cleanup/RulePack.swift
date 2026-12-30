@@ -45,6 +45,11 @@ struct CleanupRule: Codable, Identifiable, Hashable, Sendable {
         return matcher.isEmpty ? nil : matcher
     }
 
+    /// Rules offered for auto-clean: safe, movable to the Trash, and checkable for a running tool.
+    var supportsAutoClean: Bool {
+        tier == .safe && cleanupMethods().contains(.trash) && matcher != nil
+    }
+
     func cleanupMethods() -> [CleanupMethod] {
         guard guidanceOnly != true else { return [] }
         return methods.compactMap { definition in

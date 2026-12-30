@@ -44,7 +44,8 @@ final class SizeHistoryStoreTests: XCTestCase {
             totalAIBytes: 2_000_000_000,
             availableDiskBytes: 50_000_000_000,
             bytesByRule: ["ollama.models": 2_000_000_000],
-            toolByRule: ["ollama.models": "Ollama"]
+            toolByRule: ["ollama.models": "Ollama"],
+            scannedRuleIDs: ["npm.cache", "ollama.models"]
         ), now: sevenDaysAgo)
 
         store.record(SizeSnapshot(
@@ -314,9 +315,7 @@ final class SizeHistoryStoreTests: XCTestCase {
             ),
         ]
 
-        let suiteName = "fukuro-test-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeTestDefaults()
 
         // Seed a 2-day-old 0-byte snapshot (reproducing the shallow-history symptom).
         let historyStore = SizeHistoryStore(fileURL: dir.appendingPathComponent("history.json"))
@@ -543,9 +542,7 @@ final class SizeHistoryStoreTests: XCTestCase {
             ),
         ]
 
-        let suiteName = "fukuro-test-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeTestDefaults()
 
         let historyStore = SizeHistoryStore(fileURL: dir.appendingPathComponent("history.json"))
         let viewModel = PopoverViewModel(
@@ -767,9 +764,7 @@ final class SizeHistoryStoreTests: XCTestCase {
             ),
         ]
 
-        let suiteName = "fukuro-test-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let defaults = try makeTestDefaults()
 
         let historyStore = SizeHistoryStore(fileURL: dir.appendingPathComponent("history.json"))
         let viewModel = PopoverViewModel(
@@ -1047,7 +1042,7 @@ final class AutoCleanupEngineTests: XCTestCase {
             reclaimableBytes: 5_000,
             lastUsed: nil,
             methods: [.trash],
-            hostProcess: nil
+            hostProcess: ToolProcessMatcher(names: ["codex"])
         )
 
         let logStore = AutoCleanupLogStore(fileURL: dir.appendingPathComponent("auto-log.json"))
@@ -1097,7 +1092,7 @@ final class AutoCleanupEngineTests: XCTestCase {
             reclaimableBytes: 24_000, // 24 KB (< 100 MB)
             lastUsed: nil,
             methods: [.trash],
-            hostProcess: nil
+            hostProcess: ToolProcessMatcher(names: ["t3"])
         )
 
         let logStore = AutoCleanupLogStore(fileURL: dir.appendingPathComponent("auto-log.json"))
